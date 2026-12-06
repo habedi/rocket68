@@ -1804,10 +1804,203 @@ void test_regression_68010_format8(void) {
     assert(m68k_read_32(&cpu, sp + 10) == 0x301);
     assert(m68k_read_16(&cpu, sp + 16) == 42);
 
+    m68k_write_32(&cpu, sp + 10, 0x300); /* Correct the odd address in the frame. */
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x102 && cpu.a_regs[7].l == 0x800);
+    assert(m68k_read_16(&cpu, 0x300) == 42);
+
+    /* Corrupt the internal word so RTE must reject the next frame. */
+    m68k_set_pc(&cpu, 0x100);
+    m68k_step(&cpu);
+    sp = cpu.a_regs[7].l;
+    m68k_write_16(&cpu, sp + 26, 0xFFFF);
     m68k_step(&cpu);
     assert(cpu.pc == 0x500);
     assert(cpu.a_regs[7].l == sp - 8);
     assert(m68k_read_16(&cpu, sp + 6) == 0x800C);
+}
+
+static u16 regression_68010_read_source(M68kCpu* cpu, u32 address) {
+    if (address == 0x200) cpu->memory[0x600]++;
+    return regression_flat_read16_cb(cpu, address);
+}
+
+static u8 regression_68010_read_source_byte(M68kCpu* cpu, u32 address) {
+    if (address == 0x200) cpu->memory[0x600]++;
+    return cpu->memory[address];
+}
+
+static bool regression_68010_can_write(M68kCpu* cpu, u32 address) {
+    if (address != 0x300) return true;
+    cpu->memory[0x601]++;
+    if (cpu->memory[0x602]) return true;
+    m68k_raise_bus_error(cpu);
+    return false;
+}
+
+static void regression_68010_write_destination_byte(M68kCpu* cpu, u32 address, u8 value) {
+    assert(address < cpu->memory_size);
+    if (regression_68010_can_write(cpu, address)) cpu->memory[address] = value;
+}
+
+static void regression_68010_write_destination(M68kCpu* cpu, u32 address, u16 value) {
+    assert(address + 1 < cpu->memory_size);
+    if (!regression_68010_can_write(cpu, address)) return;
+    cpu->memory[address] = (u8)(value >> 8);
+    cpu->memory[address + 1] = (u8)value;
+}
+
+void test_regression_68010_move_write_restart(void) {
+    const u16 opcodes[] = {0x3298, 0x32D8, 0x1298}; /* MOVE.W/B (A0)+,(A1) or (A1)+ */
+    for (unsigned i = 0; i < sizeof(opcodes) / sizeof(opcodes[0]); i++) {
+        bool software_write = i == 1;
+        bool byte_write = i == 2;
+        u32 next_source = byte_write ? 0x201 : 0x202;
+        M68kCpu cpu;
+        u8 memory[4096] = {0};
+        m68k_init(&cpu, memory, sizeof(memory));
+        m68k_set_model(&cpu, M68K_MODEL_68010);
+        m68k_write_32(&cpu, 0, 0x800);
+        m68k_write_32(&cpu, 4, 0x100);
+        m68k_write_32(&cpu, 2 * 4, 0x400);
+        m68k_write_16(&cpu, 0x100, opcodes[i]);
+        m68k_write_16(&cpu, 0x200, 0x8123);
+        m68k_write_16(&cpu, 0x400, 0x4E73); /* RTE */
+        m68k_reset(&cpu);
+        cpu.a_regs[0].l = 0x200;
+        cpu.a_regs[1].l = 0x300;
+        cpu.usp = 0x900;
+        m68k_set_sr(&cpu, 0);
+        m68k_set_read8_callback(&cpu, regression_68010_read_source_byte);
+        m68k_set_read16_callback(&cpu, regression_68010_read_source);
+        m68k_set_write8_callback(&cpu, regression_68010_write_destination_byte);
+        m68k_set_write16_callback(&cpu, regression_68010_write_destination);
+
+        m68k_step(&cpu);
+        u32 sp = cpu.a_regs[7].l;
+        assert(cpu.pc == 0x400 && sp == 0x800 - 58);
+        assert(cpu.a_regs[0].l == next_source && cpu.a_regs[1].l == 0x300);
+        assert(memory[0x600] == 1 && memory[0x601] == 1);
+        assert(m68k_read_32(&cpu, sp + 10) == 0x300);
+        assert(m68k_read_16(&cpu, sp + 16) == (byte_write ? 0x81 : 0x8123));
+
+        if (!software_write) {
+            m68k_step(&cpu); /* The retried bus cycle faults again. */
+            assert(cpu.pc == 0x400 && cpu.a_regs[7].l == sp);
+            assert(memory[0x600] == 1 && memory[0x601] == 2);
+        }
+        memory[0x602] = 1;
+        m68k_write_16(&cpu, 0x200, 0x5555);
+        if (software_write) {
+            m68k_write_16(&cpu, 0x300, m68k_read_16(&cpu, sp + 16));
+            m68k_write_16(&cpu, sp + 8, m68k_read_16(&cpu, sp + 8) | 0x8000);
+        }
+
+        m68k_step(&cpu);
+        assert(cpu.pc == 0x102 && cpu.a_regs[7].l == 0x900 && cpu.ssp == 0x800);
+        assert(cpu.a_regs[0].l == next_source);
+        assert(cpu.a_regs[1].l == (software_write ? 0x302 : 0x300));
+        assert(memory[0x600] == 1 && memory[0x601] == (software_write ? 2 : 3));
+        assert(m68k_read_16(&cpu, 0x300) == (byte_write ? 0x8100 : 0x8123));
+        assert(cpu.sr == M68K_SR_N);
+    }
+}
+
+static u32 regression_68010_read_long_source(M68kCpu* cpu, u32 address) {
+    if (address == 0x200) cpu->memory[0x610]++;
+    return ((u32)regression_flat_read16_cb(cpu, address) << 16) |
+           regression_flat_read16_cb(cpu, address + 2);
+}
+
+static void regression_68010_write_long_word(M68kCpu* cpu, u32 address, u16 value) {
+    if (address == 0x300 || address == 0x302) {
+        unsigned half = (address - 0x300) / 2;
+        cpu->memory[0x611 + half]++;
+        if (cpu->memory[0x613] & (1u << half)) {
+            m68k_raise_bus_error(cpu);
+            return;
+        }
+    }
+    assert(address + 1 < cpu->memory_size);
+    cpu->memory[address] = (u8)(value >> 8);
+    cpu->memory[address + 1] = (u8)value;
+}
+
+static void regression_68010_write_long_aggregate(M68kCpu* cpu, u32 address, u32 value) {
+    assert(address == 0x300);
+    cpu->memory[0x614]++;
+    cpu->memory[address] = (u8)(value >> 24);
+    cpu->memory[address + 1] = (u8)(value >> 16);
+    cpu->memory[address + 2] = (u8)(value >> 8);
+    cpu->memory[address + 3] = (u8)value;
+}
+
+void test_regression_68010_move_long_write_restart(void) {
+    for (unsigned i = 0; i < 5; i++) {
+        bool reverse = (i & 1) != 0;
+        bool fault_first = (i & 2) != 0;
+        M68kCpu cpu;
+        u8 memory[4096] = {0};
+        m68k_init(&cpu, memory, sizeof(memory));
+        m68k_set_model(&cpu, M68K_MODEL_68010);
+        m68k_write_32(&cpu, 0, 0x800);
+        m68k_write_32(&cpu, 4, 0x100);
+        m68k_write_32(&cpu, 2 * 4, 0x400);
+        m68k_write_16(&cpu, 0x100, reverse ? 0x2318 : 0x22D8); /* MOVE.L (A0)+,-(A1) or (A1)+ */
+        m68k_write_32(&cpu, 0x200, 0x80001234);
+        m68k_write_16(&cpu, 0x400, 0x4E73); /* RTE */
+        m68k_reset(&cpu);
+        cpu.a_regs[0].l = 0x200;
+        cpu.a_regs[1].l = reverse ? 0x304 : 0x300;
+        m68k_set_read32_callback(&cpu, regression_68010_read_long_source);
+        m68k_set_write16_callback(&cpu, regression_68010_write_long_word);
+
+        if (i == 4) {
+            m68k_set_write32_callback(&cpu, regression_68010_write_long_aggregate);
+            m68k_step(&cpu);
+            assert(cpu.pc == 0x102 && cpu.a_regs[1].l == 0x304);
+            assert(memory[0x614] == 1 && memory[0x611] == 0 && memory[0x612] == 0);
+            assert(m68k_read_32(&cpu, 0x300) == 0x80001234);
+            continue;
+        }
+
+        unsigned first = reverse;
+        unsigned second = 1 - first;
+        memory[0x613] = fault_first ? 3 : 1u << second;
+        m68k_step(&cpu);
+        u32 sp = cpu.a_regs[7].l;
+        assert(cpu.pc == 0x400 && sp == 0x800 - 58);
+        assert(cpu.a_regs[0].l == 0x204 && cpu.a_regs[1].l == (reverse ? 0x304 : 0x300));
+        if (fault_first) {
+            assert(m68k_read_32(&cpu, sp + 10) == 0x300 + first * 2);
+            assert(m68k_read_16(&cpu, sp + 16) == (reverse ? 0x1234 : 0x8000));
+            assert(memory[0x611 + first] == 1 && memory[0x611 + second] == 0);
+            memory[0x613] = 1u << second;
+            if (reverse) {
+                m68k_write_16(&cpu, 0x302, m68k_read_16(&cpu, sp + 16));
+                m68k_write_16(&cpu, sp + 8, m68k_read_16(&cpu, sp + 8) | 0x8000);
+            }
+            m68k_step(&cpu);
+            assert(cpu.pc == 0x400 && cpu.a_regs[7].l == sp);
+            assert(cpu.a_regs[1].l == (reverse ? 0x304 : 0x300));
+        }
+
+        assert(m68k_read_32(&cpu, sp + 10) == 0x300 + second * 2);
+        assert(m68k_read_16(&cpu, sp + 16) == (reverse ? 0x8000 : 0x1234));
+        assert(memory[0x610] == 1 && memory[0x611 + first] == (fault_first ? 2 : 1));
+        assert(memory[0x611 + second] == 1);
+
+        /* The completed half is a side effect that survives the retry. */
+        m68k_write_32(&cpu, 0x200, 0);
+        memory[0x613] = 0;
+        m68k_step(&cpu);
+        assert(cpu.pc == 0x102 && cpu.a_regs[7].l == 0x800);
+        assert(cpu.a_regs[0].l == 0x204 && cpu.a_regs[1].l == (reverse ? 0x300 : 0x304));
+        assert(memory[0x610] == 1 && memory[0x611 + first] == (fault_first ? 2 : 1));
+        assert(memory[0x611 + second] == 2);
+        assert(m68k_read_32(&cpu, 0x300) == 0x80001234);
+        assert((cpu.sr & 0xF) == M68K_SR_N);
+    }
 }
 
 void test_regression_68010_loop_mode(void) {

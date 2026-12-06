@@ -4,6 +4,24 @@
  */
 #include "m68k_internal.h"
 
+void m68k_finish_move_write(M68kCpu* cpu, u32 address, u16 value, M68kSize size, bool completed) {
+    u16 restart = cpu->fault_restart;
+    if (!completed) m68k_write_size(cpu, address, value, size);
+    if (restart & M68K_FORMAT8_MOVE_NEXT) {
+        // Once the first half completes, another fault can only retry the second.
+        cpu->fault_restart &= ~M68K_FORMAT8_MOVE_NEXT;
+        m68k_write_16(cpu, cpu->fault_next_address, cpu->fault_next_word);
+    }
+    cpu->fault_restart = 0;
+    if (restart & M68K_FORMAT8_WRITEBACK) {
+        cpu->a_regs[restart & 7].l = cpu->fault_writeback;
+    }
+    if (restart & M68K_FORMAT8_MOVE_LONG) {
+        const u16 ccr_mask = M68K_SR_N | M68K_SR_Z | M68K_SR_V | M68K_SR_C;
+        cpu->sr = (cpu->sr & ~ccr_mask) | (cpu->fault_move_flags & (M68K_SR_N | M68K_SR_Z));
+    }
+}
+
 void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
     int size_bits = (opcode >> 12) & 0x3;
     M68kSize size;
@@ -142,6 +160,32 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
             cpu->cycles_remaining -= 2;
         }
 
+        bool split_long = size == SIZE_LONG && (dest_mode == 4 || !cpu->write32_cb);
+        bool restartable_write = cpu->model == M68K_MODEL_68010 && !cpu->loop_active &&
+                                 (size != SIZE_LONG || split_long);
+        if (restartable_write) {
+            cpu->fault_restart = M68K_FORMAT8_MOVE_WRITE;
+            if (commit_after_write) {
+                cpu->fault_restart |= M68K_FORMAT8_WRITEBACK | dest_reg;
+                cpu->fault_writeback = commit_value;
+            }
+            cpu->fault_pc = cpu->pc;
+            if (split_long) {
+                bool reverse = dest_mode == 4;
+                u32 address = dest_ea.address;
+                u16 high = (u16)(src_ea.value >> 16);
+                u16 low = (u16)src_ea.value;
+                cpu->fault_restart |= M68K_FORMAT8_MOVE_LONG | M68K_FORMAT8_MOVE_NEXT;
+                cpu->fault_next_address = reverse ? address : address + 2;
+                cpu->fault_next_word = reverse ? high : low;
+                cpu->fault_move_flags = full_flags;
+                m68k_finish_move_write(cpu, reverse ? address + 2 : address,
+                                       reverse ? low : high, SIZE_WORD, false);
+                cpu->cycles_remaining -= fault_refund;
+                return;
+            }
+        }
+
         /* A predecrement destination write overlaps the next prefetch,
          * so the frame IR holds the prefetched word, and a long write
          * goes low word first, faulting on the higher address. */
@@ -162,6 +206,7 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
             }
         }
         m68k_write_size(cpu, dest_ea.address, src_ea.value, size);
+        if (restartable_write) cpu->fault_restart = 0;
         cpu->cycles_remaining -= fault_refund;
         cpu->fault_bus_word_valid = false;
         if (commit_after_write) {

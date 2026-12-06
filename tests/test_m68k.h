@@ -127,6 +127,8 @@ void test_regression_target_bus_error_on_control_flow(void);
 void test_regression_group0_fault_suppresses_trace(void);
 void test_regression_68010_bus_behavior(void);
 void test_regression_68010_format8(void);
+void test_regression_68010_move_write_restart(void);
+void test_regression_68010_move_long_write_restart(void);
 void test_regression_68010_loop_mode(void);
 void test_regression_save_state_preserves_model(void);
 void test_regression_loader_validates_hex_and_count(void);

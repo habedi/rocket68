@@ -51,6 +51,7 @@ void m68k_reset(M68kCpu* cpu) {
     cpu->loop_active = false;
     cpu->loop_prefetched = false;
     cpu->moves_access = false;
+    cpu->fault_restart = 0;
     cpu->vbr = 0; /* Reset clears the vector base on 68010-class parts. */
 
     cpu->a_regs[7].l = m68k_read_32(cpu, 0x00000000);
@@ -179,7 +180,7 @@ static inline void capture_access_fault(M68kCpu* cpu, u32 address, bool is_write
     if (cpu->model == M68K_MODEL_68010) {
         cpu->fault_ssw = fc;
         if (!is_write) cpu->fault_ssw |= is_program ? 0x2080u : 0x1080u;
-        if (size == SIZE_BYTE) cpu->fault_ssw |= 0x0100u;
+        if (size == SIZE_BYTE) cpu->fault_ssw |= M68K_FORMAT8_SSW_BYTE;
         cpu->fault_output = (u16)(size == SIZE_LONG ? value >> 16 : value);
     }
     cpu->fault_program_access = is_program;
@@ -880,7 +881,10 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         cpu->exception_thrown = vector;
     }
     cpu->exception_depth++;
+    const u16 restart = cpu->fault_restart;
+    const u32 writeback = (restart & M68K_FORMAT8_WRITEBACK) ? cpu->fault_writeback : 0;
     cpu->moves_access = false;
+    cpu->fault_restart = 0;
     if (cpu->model == M68K_MODEL_68010) cpu->operand_program_space = false;
     u16 old_sr = cpu->sr;
     u32 old_pc = cpu->pc;
@@ -900,9 +904,22 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         const bool opcode_fetch = cpu->fault_program_access && !cpu->fault_pc_valid &&
                                   address == cpu->ppc && address == cpu->pc;
 
-        // shortcut: only opcode-fetch restart is supported until the core can resume operand cycles.
-        for (int i = 0; i < 15; i++) m68k_push_16(cpu, 0);
-        m68k_push_16(cpu, opcode_fetch ? M68K_FORMAT8_RESTART_OPCODE : 0);
+        const bool has_next_write = (restart & M68K_FORMAT8_MOVE_NEXT) != 0;
+        const u32 next_address = has_next_write ? cpu->fault_next_address : 0;
+        const u16 next_word = has_next_write ? cpu->fault_next_word : 0;
+        const u16 move_flags = (restart & M68K_FORMAT8_MOVE_LONG) ? cpu->fault_move_flags : 0;
+
+        // shortcut: opcode fetches and MOVE writes have resumable state until more continuations are modeled.
+        for (int offset = M68K_FORMAT8_NEXT_WORD + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
+            m68k_push_16(cpu, 0);
+        }
+        m68k_push_16(cpu, next_word);
+        m68k_push_16(cpu, (u16)next_address);
+        m68k_push_16(cpu, (u16)(next_address >> 16));
+        m68k_push_16(cpu, move_flags);
+        m68k_push_16(cpu, (u16)writeback);
+        m68k_push_16(cpu, (u16)(writeback >> 16));
+        m68k_push_16(cpu, opcode_fetch ? M68K_FORMAT8_RESTART_OPCODE : restart);
         m68k_push_16(cpu, 0); /* Instruction input buffer. */
         cpu->a_regs[7].l -= 2;
         m68k_push_16(cpu, 0); /* Data input buffer. */
@@ -2101,6 +2118,7 @@ bool m68k_deserialize(M68kCpu* cpu, const u8* buffer, size_t length) {
 
     /* Transient fault latches never restore as active. */
     cpu->moves_access = false;
+    cpu->fault_restart = 0;
     cpu->memory_callback_state = MEMORY_CALLBACK_IDLE;
     cpu->exception_thrown = 0;
     cpu->fault_valid = false;

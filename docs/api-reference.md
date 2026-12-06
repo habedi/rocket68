@@ -231,6 +231,7 @@ Line-A and line-F opcodes take vectors 10 and 11 without invoking this callback.
 
 Use these to route memory access to a host bus implementation (for mapped IO/peripherals or custom memory models).
 Pass `NULL` to disable a callback and fall back to default flat-memory behavior for that access width.
+On the 68010 outside loop mode, `MOVE.L` memory destinations use two word writes when no 32-bit write callback is installed. Predecrement destinations always write two words, low word first. These word writes use the 16-bit callback when installed.
 
 ### `void m68k_raise_bus_error(M68kCpu* cpu);`
 
