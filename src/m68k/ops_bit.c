@@ -165,6 +165,27 @@ void m68k_exec_bchg(M68kCpu* cpu, u16 opcode) {
     }
 }
 
+static bool tas_allow_write(M68kCpu* cpu, u8 data) {
+    update_flags_logic(cpu, data, SIZE_BYTE);
+    return !cpu->tas_cb || cpu->tas_cb(cpu) != 0;
+}
+
+void m68k_transfer_tas(M68kCpu* cpu, u32 address, bool completed) {
+    cpu->ir = cpu->fault_transfer_opcode;
+    cpu->fault_next_word = 0;
+    u8 data = completed ? 0 : m68k_read_8(cpu, address);
+
+    if (cpu->fault_restart & M68K_FORMAT8_WRITEBACK) {
+        cpu->a_regs[cpu->ir & 7].l = cpu->fault_writeback;
+        cpu->fault_restart &= ~M68K_FORMAT8_WRITEBACK;
+    }
+    if (!completed) {
+        cpu->fault_next_word = data;
+        if (tas_allow_write(cpu, data)) m68k_write_8(cpu, address, data | 0x80);
+    }
+    cpu->fault_restart = 0;
+}
+
 void m68k_exec_tas(M68kCpu* cpu, u16 opcode) {
     int mode = (opcode >> 3) & 0x7;
     int reg = opcode & 0x7;
@@ -175,22 +196,26 @@ void m68k_exec_tas(M68kCpu* cpu, u16 opcode) {
         return;
     }
 
-    M68kEA ea = m68k_calc_ea(cpu, mode, reg, SIZE_BYTE);
-    u8 data = ea.value & 0xFF;
-
-    cpu->sr &= ~(M68K_SR_N | M68K_SR_Z | M68K_SR_V | M68K_SR_C);
-    if (data == 0) cpu->sr |= M68K_SR_Z;
-    if (data & 0x80) cpu->sr |= M68K_SR_N;
-
-    data |= 0x80;
-
-    bool allow_write = true;
-    if (cpu->tas_cb) {
-        allow_write = (cpu->tas_cb(cpu) != 0);
+    if (cpu->model == M68K_MODEL_68010 && mode >= 2) {
+        M68kEA ea = m68k_calc_ea_addr(cpu, mode == 3 ? 2 : mode, reg, SIZE_BYTE);
+        cpu->fault_restart = M68K_FORMAT8_TAS;
+        cpu->fault_transfer_opcode = opcode;
+        cpu->fault_pc = cpu->pc;
+        cpu->fault_pc_valid = true;
+        // Postincrement commits after the read, even if the write then faults.
+        if (mode == 3) {
+            cpu->fault_restart |= M68K_FORMAT8_WRITEBACK;
+            cpu->fault_writeback = ea.address + (reg == 7 ? 2 : 1);
+        }
+        m68k_transfer_tas(cpu, ea.address, false);
+        return;
     }
 
-    if (allow_write) {
-        if (ea.is_reg && !ea.is_addr) {
+    M68kEA ea = m68k_calc_ea(cpu, mode, reg, SIZE_BYTE);
+    u8 data = (u8)ea.value;
+    if (tas_allow_write(cpu, data)) {
+        data |= 0x80;
+        if (ea.is_reg) {
             cpu->d_regs[ea.reg_num].l = (cpu->d_regs[ea.reg_num].l & 0xFFFFFF00) | data;
         } else {
             m68k_write_8(cpu, ea.address, data);

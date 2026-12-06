@@ -287,6 +287,7 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
         u16 transfer_opcode = 0;
         u16 movem_mask = 0;
         bool movem = false;
+        bool tas = false;
         u32 loop_pc = 0;
         u16 loop_body = 0;
         u16 loop_dbcc = 0;
@@ -299,6 +300,7 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
             saved_loop = (restart & M68K_FORMAT8_LOOP) != 0;
             restart &= ~M68K_FORMAT8_LOOP;
             movem = !saved_loop && (restart & ~M68K_FORMAT8_MOVEM_SECOND) == M68K_FORMAT8_MOVEM;
+            tas = !saved_loop && m68k_tas_restart(restart);
             u16 move_tag = restart & ~(M68K_FORMAT8_MOVE_LONG | M68K_FORMAT8_MOVE_NEXT);
             move_write = move_tag == M68K_FORMAT8_MOVE_WRITE ||
                          (move_tag & ~7u) == (M68K_FORMAT8_MOVE_WRITE | M68K_FORMAT8_WRITEBACK);
@@ -308,7 +310,7 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
                 move_read = false;
                 move_write = false;
             }
-            if (move_read || movem) {
+            if (move_read || movem || tas) {
                 transfer_opcode = m68k_read_16(cpu, sp + M68K_FORMAT8_TRANSFER_OPCODE);
             }
             if (move_read) {
@@ -325,14 +327,26 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
                 movem = m68k_movem_valid(transfer_opcode) && movem_mask != 0 &&
                         (!(restart & M68K_FORMAT8_MOVEM_SECOND) || (transfer_opcode & 0x0040));
             }
-            if (move_read || move_write || movem ||
+            if (tas) {
+                unsigned ea = transfer_opcode & 0x3F;
+                const u16 cycle = M68K_FORMAT8_SSW_RMW | M68K_FORMAT8_SSW_BYTE;
+                tas = (transfer_opcode & 0xFFC0) == 0x4AC0 && ea >= 0x10 && ea <= 0x39 &&
+                      (!(restart & M68K_FORMAT8_WRITEBACK) || (ea >> 3) == 3) &&
+                      (ssw & cycle) == cycle;
+            }
+            if (move_read || move_write || movem || tas ||
                 (!saved_loop && restart == M68K_FORMAT8_RESTART_OPCODE &&
                  !(ssw & M68K_FORMAT8_SSW_RR))) {
                 frame_size = M68K_FORMAT8_SIZE;
-                if (move_read || move_write || movem) {
-                    bool load = move_read || (movem && (transfer_opcode & 0x0400));
+                if (move_read || move_write || movem || tas) {
                     address = m68k_read_32(cpu, sp + 10);
-                    transfer_word = m68k_read_16(cpu, sp + (load ? M68K_FORMAT8_DATA_INPUT : 16));
+                    if (tas) {
+                        m68k_read_16(cpu, sp + 16);
+                        m68k_read_16(cpu, sp + M68K_FORMAT8_DATA_INPUT);
+                    } else {
+                        bool load = move_read || (movem && (transfer_opcode & 0x0400));
+                        transfer_word = m68k_read_16(cpu, sp + (load ? M68K_FORMAT8_DATA_INPUT : 16));
+                    }
                 }
                 writeback = (u32)m68k_read_16(cpu, sp + M68K_FORMAT8_WRITEBACK_VALUE) << 16;
                 writeback |= m68k_read_16(cpu, sp + M68K_FORMAT8_WRITEBACK_VALUE + 2);
@@ -340,7 +354,7 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
                 next_address = (u32)m68k_read_16(cpu, sp + M68K_FORMAT8_NEXT_ADDRESS) << 16;
                 next_address |= m68k_read_16(cpu, sp + M68K_FORMAT8_NEXT_ADDRESS + 2);
                 next_word = m68k_read_16(cpu, sp + M68K_FORMAT8_NEXT_WORD);
-                if (!move_read && !movem) m68k_read_16(cpu, sp + M68K_FORMAT8_TRANSFER_OPCODE);
+                if (!move_read && !movem && !tas) m68k_read_16(cpu, sp + M68K_FORMAT8_TRANSFER_OPCODE);
                 loop_pc = (u32)m68k_read_16(cpu, sp + M68K_FORMAT8_LOOP_PC) << 16;
                 loop_pc |= m68k_read_16(cpu, sp + M68K_FORMAT8_LOOP_PC + 2);
                 loop_body = m68k_read_16(cpu, sp + M68K_FORMAT8_LOOP_BODY);
@@ -364,7 +378,7 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
         u32 new_pc = m68k_read_32(cpu, sp + 2);
         cpu->a_regs[7].l = sp + frame_size;
         m68k_set_sr(cpu, new_sr);
-        if (move_read || move_write || movem) {
+        if (move_read || move_write || movem || tas) {
             // A second fault must stack the suspended instruction after the RTE frame is popped.
             cpu->pc = new_pc;
             if (saved_loop && new_pc == loop_pc + 2 && !(new_sr & 0x8000)) {
@@ -381,7 +395,10 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
             cpu->fault_next_word = next_word;
             cpu->fault_move_flags = move_flags;
             bool completed = (ssw & M68K_FORMAT8_SSW_RR) != 0;
-            if (movem) {
+            if (tas) {
+                cpu->fault_transfer_opcode = transfer_opcode;
+                m68k_transfer_tas(cpu, address, completed);
+            } else if (movem) {
                 cpu->fault_transfer_opcode = transfer_opcode;
                 cpu->fault_movem_mask = movem_mask;
                 m68k_transfer_movem(cpu, address, transfer_word, true, completed);

@@ -181,6 +181,7 @@ static inline void capture_access_fault(M68kCpu* cpu, u32 address, bool is_write
         cpu->fault_ssw = fc;
         if (!is_write) cpu->fault_ssw |= is_program ? 0x2080u : 0x1080u;
         if (size == SIZE_BYTE) cpu->fault_ssw |= M68K_FORMAT8_SSW_BYTE;
+        if (m68k_tas_restart(cpu->fault_restart)) cpu->fault_ssw |= M68K_FORMAT8_SSW_RMW;
         cpu->fault_output = (u16)(size == SIZE_LONG ? value >> 16 : value);
     }
     cpu->fault_program_access = is_program;
@@ -911,14 +912,16 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         const u32 next_address = has_next ? cpu->fault_next_address : 0;
         const u16 next_word = (movem || has_next || (move_read && move_long)) ? cpu->fault_next_word : 0;
         const u16 move_flags = (move_long && !move_read) ? cpu->fault_move_flags : 0;
-        const u16 transfer_opcode = (move_read || movem) ? cpu->fault_transfer_opcode : 0;
+        const bool tas = m68k_tas_restart(restart);
+        const u16 transfer_opcode = (move_read || movem || tas) ? cpu->fault_transfer_opcode : 0;
+        const u16 input = tas ? cpu->fault_next_word : 0;
         const u16 movem_mask = movem ? cpu->fault_movem_mask : 0;
         const bool save_loop = restart != 0 && cpu->loop_active;
         const u32 loop_pc = save_loop ? cpu->loop_pc : 0;
         const u16 loop_body = save_loop ? cpu->loop_body : 0;
         const u16 loop_dbcc = save_loop ? cpu->loop_dbcc : 0;
 
-        // shortcut: only opcode fetches and MOVE/MOVEM operand cycles have resumable state.
+        // shortcut: only opcode fetches and MOVE, MOVEM, and TAS operand cycles can resume.
         for (int offset = M68K_FORMAT8_MOVEM_MASK + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
             m68k_push_16(cpu, 0);
         }
@@ -938,7 +941,7 @@ void m68k_exception(M68kCpu* cpu, int vector) {
                                       : restart | (save_loop ? M68K_FORMAT8_LOOP : 0));
         m68k_push_16(cpu, 0); /* Instruction input buffer. */
         cpu->a_regs[7].l -= 2;
-        m68k_push_16(cpu, 0); /* Data input buffer. */
+        m68k_push_16(cpu, input);
         cpu->a_regs[7].l -= 2;
         m68k_push_16(cpu, output);
         cpu->a_regs[7].l -= 2;

@@ -210,7 +210,8 @@ This is separate from `m68k_reset()`.
 
 ### `void m68k_set_tas_callback(M68kCpu* cpu, M68kTasCallback callback);`
 
-Called by `TAS`; non-zero return allows write-back, zero blocks write-back.
+Called by `TAS` after a successful read. Return nonzero to allow writeback or zero to block it.
+On the 68010, `RTE` can retry the full memory `TAS` operation after a bus fault. The callback runs again if the retried read succeeds.
 
 ### `void m68k_set_illg_callback(M68kCpu* cpu, M68kIllgCallback callback);`
 
