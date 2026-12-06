@@ -34,6 +34,8 @@ void m68k_reset(M68kCpu* cpu) {
     cpu->sr = 0x2700;
     cpu->usp = 0;
     cpu->stopped = false;
+    cpu->halted = false;
+    cpu->fault_handler_pending = false;
     cpu->trace_pending = false;
     cpu->exception_thrown = 0;
     cpu->irq_level = 0;
@@ -54,8 +56,15 @@ void m68k_reset(M68kCpu* cpu) {
     cpu->fault_restart = 0;
     cpu->vbr = 0; /* Reset clears the vector base on 68010-class parts. */
 
-    cpu->a_regs[7].l = m68k_read_32(cpu, 0x00000000);
-    cpu->pc = m68k_read_32(cpu, 0x00000004);
+    /* A reset vector fault halts the 68010 without building a frame. */
+    cpu->in_bus_error = cpu->model == M68K_MODEL_68010;
+    u32 sp = m68k_read_32(cpu, 0);
+    if (!cpu->halted) {
+        cpu->a_regs[7].l = sp;
+        u32 pc = m68k_read_32(cpu, 4);
+        if (!cpu->halted) cpu->pc = pc;
+    }
+    cpu->in_bus_error = false;
 }
 
 void m68k_set_pc(M68kCpu* cpu, u32 pc) {
@@ -226,13 +235,38 @@ void m68k_raise_bus_target_fault(M68kCpu* cpu, u32 target, u32 fault_pc) {
 }
 
 static inline void abort_faulted_instruction(M68kCpu* cpu) {
-    /* Only faults raised during instruction execution abort the instruction.
-     * A fault inside exception processing must not unwind the outer
-     * exception, so the remaining frame writes and the vector fetch of the
-     * outer exception still complete. */
+    /* The 68010 ends exception processing before unwinding on a double fault.
+     * The 68000 keeps the outer exception active through its remaining accesses. */
     if (cpu->fault_trap_active && cpu->group0_fault && cpu->exception_depth == 0) {
         longjmp(cpu->fault_trap, 1);
     }
+}
+
+static void raise_access_fault(M68kCpu* cpu, int vector, u32 address, bool is_write,
+                               bool is_program, M68kSize size, u32 value) {
+    if (cpu->halted) return;
+    if (cpu->model == M68K_MODEL_68010 &&
+        (cpu->in_bus_error || cpu->in_address_error ||
+         (is_program && cpu->fault_handler_pending))) {
+        cpu->halted = true;
+        cpu->fault_handler_pending = false;
+        cpu->exception_depth = 0;
+        cpu->in_address_error = false;
+        cpu->in_bus_error = false;
+        cpu->group0_fault = true;
+        abort_faulted_instruction(cpu);
+        return;
+    }
+    bool* active = vector == 2 ? &cpu->in_bus_error : &cpu->in_address_error;
+    if (*active) return;
+    const bool replaces_exception = cpu->model == M68K_MODEL_68010 && cpu->exception_depth != 0;
+    if (replaces_exception) cpu->exception_thrown = 0;
+    capture_access_fault(cpu, address, is_write, is_program, size, value);
+    *active = true;
+    m68k_exception(cpu, vector);
+    *active = false;
+    if (replaces_exception) cpu->exception_depth = 0;
+    abort_faulted_instruction(cpu);
 }
 
 void m68k_raise_bus_error(M68kCpu* cpu) {
@@ -245,13 +279,7 @@ static inline bool finish_memory_callback(M68kCpu* cpu, u32 address, bool is_wri
                                           bool is_program, M68kSize size, u32 value) {
     bool failed = cpu->memory_callback_state == MEMORY_CALLBACK_FAILED;
     cpu->memory_callback_state = MEMORY_CALLBACK_IDLE;
-    if (failed && !cpu->in_bus_error) {
-        capture_access_fault(cpu, address, is_write, is_program, size, value);
-        cpu->in_bus_error = true;
-        m68k_exception(cpu, 2);
-        cpu->in_bus_error = false;
-        abort_faulted_instruction(cpu);
-    }
+    if (failed) raise_access_fault(cpu, 2, address, is_write, is_program, size, value);
     return failed;
 }
 
@@ -275,13 +303,7 @@ u8 m68k_read_8(M68kCpu* cpu, u32 address) {
     if (is_valid_address(cpu, address)) {
         return cpu->memory[address];
     }
-    if (!cpu->in_bus_error) {
-        capture_access_fault(cpu, raw_address, false, false, SIZE_BYTE, 0);
-        cpu->in_bus_error = true;
-        m68k_exception(cpu, 2);
-        cpu->in_bus_error = false;
-        abort_faulted_instruction(cpu);
-    }
+    raise_access_fault(cpu, 2, raw_address, false, false, SIZE_BYTE, 0);
     return 0;
 }
 
@@ -290,12 +312,8 @@ u16 m68k_read_16(M68kCpu* cpu, u32 address) {
     address = mask_address_24(address);
     apply_wait_bus(cpu, address, SIZE_WORD, false);
     set_fc(cpu, false, false);
-    if ((address & 1) && !cpu->in_address_error) {
-        capture_access_fault(cpu, raw_address, false, false, SIZE_WORD, 0);
-        cpu->in_address_error = true;
-        m68k_exception(cpu, 3);
-        cpu->in_address_error = false;
-        abort_faulted_instruction(cpu);
+    if ((address & 1) && (!cpu->in_address_error || cpu->model == M68K_MODEL_68010)) {
+        raise_access_fault(cpu, 3, raw_address, false, false, SIZE_WORD, 0);
         return 0;
     }
     if (cpu->read16_cb) {
@@ -306,13 +324,7 @@ u16 m68k_read_16(M68kCpu* cpu, u32 address) {
     if (is_valid_address(cpu, address) && is_valid_address(cpu, address + 1)) {
         return (u16)((cpu->memory[address] << 8) | cpu->memory[address + 1]);
     }
-    if (!cpu->in_bus_error) {
-        capture_access_fault(cpu, raw_address, false, false, SIZE_WORD, 0);
-        cpu->in_bus_error = true;
-        m68k_exception(cpu, 2);
-        cpu->in_bus_error = false;
-        abort_faulted_instruction(cpu);
-    }
+    raise_access_fault(cpu, 2, raw_address, false, false, SIZE_WORD, 0);
     return 0;
 }
 
@@ -321,12 +333,8 @@ u32 m68k_read_32(M68kCpu* cpu, u32 address) {
     address = mask_address_24(address);
     apply_wait_bus(cpu, address, SIZE_LONG, false);
     set_fc(cpu, false, false);
-    if ((address & 1) && !cpu->in_address_error) {
-        capture_access_fault(cpu, raw_address, false, false, SIZE_LONG, 0);
-        cpu->in_address_error = true;
-        m68k_exception(cpu, 3);
-        cpu->in_address_error = false;
-        abort_faulted_instruction(cpu);
+    if ((address & 1) && (!cpu->in_address_error || cpu->model == M68K_MODEL_68010)) {
+        raise_access_fault(cpu, 3, raw_address, false, false, SIZE_LONG, 0);
         return 0;
     }
     if (cpu->read32_cb) {
@@ -338,13 +346,7 @@ u32 m68k_read_32(M68kCpu* cpu, u32 address) {
         return ((u32)cpu->memory[address] << 24) | ((u32)cpu->memory[address + 1] << 16) |
                ((u32)cpu->memory[address + 2] << 8) | (u32)cpu->memory[address + 3];
     }
-    if (!cpu->in_bus_error) {
-        capture_access_fault(cpu, raw_address, false, false, SIZE_LONG, 0);
-        cpu->in_bus_error = true;
-        m68k_exception(cpu, 2);
-        cpu->in_bus_error = false;
-        abort_faulted_instruction(cpu);
-    }
+    raise_access_fault(cpu, 2, raw_address, false, false, SIZE_LONG, 0);
     return 0;
 }
 
@@ -361,12 +363,8 @@ void m68k_write_8(M68kCpu* cpu, u32 address, u8 value) {
     }
     if (address < cpu->memory_size) {
         cpu->memory[address] = value;
-    } else if (!cpu->in_bus_error) {
-        capture_access_fault(cpu, raw_address, true, false, SIZE_BYTE, value);
-        cpu->in_bus_error = true;
-        m68k_exception(cpu, 2);
-        cpu->in_bus_error = false;
-        abort_faulted_instruction(cpu);
+    } else {
+        raise_access_fault(cpu, 2, raw_address, true, false, SIZE_BYTE, value);
     }
 }
 
@@ -375,12 +373,8 @@ void m68k_write_16(M68kCpu* cpu, u32 address, u16 value) {
     address = mask_address_24(address);
     apply_wait_bus(cpu, address, SIZE_WORD, true);
     set_fc(cpu, false, true);
-    if ((address & 1) && !cpu->in_address_error) {
-        capture_access_fault(cpu, raw_address, true, false, SIZE_WORD, value);
-        cpu->in_address_error = true;
-        m68k_exception(cpu, 3);
-        cpu->in_address_error = false;
-        abort_faulted_instruction(cpu);
+    if ((address & 1) && (!cpu->in_address_error || cpu->model == M68K_MODEL_68010)) {
+        raise_access_fault(cpu, 3, raw_address, true, false, SIZE_WORD, value);
         return;
     }
     if (cpu->write16_cb) {
@@ -392,12 +386,8 @@ void m68k_write_16(M68kCpu* cpu, u32 address, u16 value) {
     if (is_valid_address(cpu, address) && is_valid_address(cpu, address + 1)) {
         cpu->memory[address] = (value >> 8) & 0xFF;
         cpu->memory[address + 1] = value & 0xFF;
-    } else if (!cpu->in_bus_error) {
-        capture_access_fault(cpu, raw_address, true, false, SIZE_WORD, value);
-        cpu->in_bus_error = true;
-        m68k_exception(cpu, 2);
-        cpu->in_bus_error = false;
-        abort_faulted_instruction(cpu);
+    } else {
+        raise_access_fault(cpu, 2, raw_address, true, false, SIZE_WORD, value);
     }
 }
 
@@ -406,12 +396,8 @@ void m68k_write_32(M68kCpu* cpu, u32 address, u32 value) {
     address = mask_address_24(address);
     apply_wait_bus(cpu, address, SIZE_LONG, true);
     set_fc(cpu, false, true);
-    if ((address & 1) && !cpu->in_address_error) {
-        capture_access_fault(cpu, raw_address, true, false, SIZE_LONG, value);
-        cpu->in_address_error = true;
-        m68k_exception(cpu, 3);
-        cpu->in_address_error = false;
-        abort_faulted_instruction(cpu);
+    if ((address & 1) && (!cpu->in_address_error || cpu->model == M68K_MODEL_68010)) {
+        raise_access_fault(cpu, 3, raw_address, true, false, SIZE_LONG, value);
         return;
     }
     if (cpu->write32_cb) {
@@ -425,12 +411,8 @@ void m68k_write_32(M68kCpu* cpu, u32 address, u32 value) {
         cpu->memory[address + 1] = (value >> 16) & 0xFF;
         cpu->memory[address + 2] = (value >> 8) & 0xFF;
         cpu->memory[address + 3] = value & 0xFF;
-    } else if (!cpu->in_bus_error) {
-        capture_access_fault(cpu, raw_address, true, false, SIZE_LONG, value);
-        cpu->in_bus_error = true;
-        m68k_exception(cpu, 2);
-        cpu->in_bus_error = false;
-        abort_faulted_instruction(cpu);
+    } else {
+        raise_access_fault(cpu, 2, raw_address, true, false, SIZE_LONG, value);
     }
 }
 
@@ -441,12 +423,8 @@ u16 m68k_fetch(M68kCpu* cpu) {
     apply_wait_bus(cpu, fetch_addr, SIZE_WORD, false);
     u16 opcode = 0;
 
-    if ((fetch_addr & 1) && !cpu->in_address_error) {
-        capture_access_fault(cpu, raw_fetch_addr, false, true, SIZE_WORD, 0);
-        cpu->in_address_error = true;
-        m68k_exception(cpu, 3);
-        cpu->in_address_error = false;
-        abort_faulted_instruction(cpu);
+    if ((fetch_addr & 1) && (!cpu->in_address_error || cpu->model == M68K_MODEL_68010)) {
+        raise_access_fault(cpu, 3, raw_fetch_addr, false, true, SIZE_WORD, 0);
         return 0;
     }
     if (cpu->read16_cb) {
@@ -456,12 +434,8 @@ u16 m68k_fetch(M68kCpu* cpu) {
     } else {
         if (is_valid_address(cpu, fetch_addr) && is_valid_address(cpu, fetch_addr + 1)) {
             opcode = (u16)((cpu->memory[fetch_addr] << 8) | cpu->memory[fetch_addr + 1]);
-        } else if (!cpu->in_bus_error) {
-            capture_access_fault(cpu, raw_fetch_addr, false, true, SIZE_WORD, 0);
-            cpu->in_bus_error = true;
-            m68k_exception(cpu, 2);
-            cpu->in_bus_error = false;
-            abort_faulted_instruction(cpu);
+        } else if (!cpu->in_bus_error || cpu->model == M68K_MODEL_68010) {
+            raise_access_fault(cpu, 2, raw_fetch_addr, false, true, SIZE_WORD, 0);
             return 0;
         }
     }
@@ -881,6 +855,15 @@ void m68k_exception(M68kCpu* cpu, int vector) {
     if (cpu->exception_thrown == 0) {
         cpu->exception_thrown = vector;
     }
+    // A host memory access or interrupt can enter exception processing outside the step trap.
+    const bool owns_trap = cpu->model == M68K_MODEL_68010 && !cpu->fault_trap_active;
+    if (owns_trap) {
+        if (setjmp(cpu->fault_trap) != 0) {
+            cpu->fault_trap_active = false;
+            return;
+        }
+        cpu->fault_trap_active = true;
+    }
     cpu->exception_depth++;
     const u16 restart = cpu->fault_restart;
     const bool movem = (restart & M68K_FORMAT8_MOVEM) != 0;
@@ -978,8 +961,12 @@ void m68k_exception(M68kCpu* cpu, int vector) {
 
     u32 vector_addr = m68k_read_32(cpu, cpu->vbr + (u32)vector * 4);
 
+    if (cpu->model == M68K_MODEL_68010 && (vector == 2 || vector == 3)) {
+        cpu->fault_handler_pending = true;
+    }
     m68k_set_pc(cpu, vector_addr);
     cpu->exception_depth--;
+    if (owns_trap) cpu->fault_trap_active = false;
 }
 
 void m68k_set_irq(M68kCpu* cpu, int level) {
@@ -1022,6 +1009,10 @@ static bool check_interrupts(M68kCpu* cpu) {
         }
 
         m68k_exception(cpu, vector);
+        if (cpu->model == M68K_MODEL_68010 && cpu->group0_fault) {
+            cpu->stopped = false;
+            return true;
+        }
         cpu->sr &= ~0x0700;
         cpu->sr |= (serviced_level << 8);
         cpu->nmi_pending = false;
@@ -1085,6 +1076,11 @@ void m68k_step_ex(M68kCpu* cpu, bool check_exceptions) {
     cpu->group0_fault = false;
     cpu->fault_trap_active = false;
 
+    if (cpu->halted) {
+        cpu->cycles_remaining -= 4;
+        return;
+    }
+
     if (cpu->stopped) {
         if (check_exceptions && check_interrupts(cpu)) {
             cpu->cycles_remaining -= is_68010 ? 46 : 44;
@@ -1100,7 +1096,8 @@ void m68k_step_ex(M68kCpu* cpu, bool check_exceptions) {
         cpu->loop_prefetched = false;
     }
     /* A loop polls interrupts after DBcc, with the body as the next instruction. */
-    if (check_exceptions && (!cpu->loop_active || cpu->pc == cpu->loop_pc) && check_interrupts(cpu)) {
+    if (check_exceptions && !cpu->fault_handler_pending &&
+        (!cpu->loop_active || cpu->pc == cpu->loop_pc) && check_interrupts(cpu)) {
         cpu->cycles_remaining -= is_68010 ? 46 : 44;
         return;
     }
@@ -1137,6 +1134,7 @@ void m68k_step_ex(M68kCpu* cpu, bool check_exceptions) {
         cpu->pc += 2;
     } else {
         opcode = m68k_fetch(cpu);
+        cpu->fault_handler_pending = false;
     }
     cpu->loop_prefetched = false;
     if (cpu->group0_fault) {
@@ -1816,7 +1814,7 @@ done:
             break;
     }
 
-    if ((cpu->pc & 1) && !cpu->in_address_error) {
+    if ((cpu->pc & 1) && !cpu->in_address_error && !cpu->fault_handler_pending) {
         /* A control-flow transfer to an odd address faults on the target
          * prefetch. Most instructions push the instruction address plus
          * 2; JSR and BSR raise the fault themselves with their own
@@ -1936,7 +1934,8 @@ enum {
     M68K_TAG_DECODE = 11,
     M68K_TAG_CYCLES = 12,
     M68K_TAG_MODEL = 13,
-    M68K_TAG_LOOP = 14
+    M68K_TAG_LOOP = 14,
+    M68K_TAG_FAULT_STATE = 15
 };
 
 static void state_put_16(u8* p, u16 v) {
@@ -1966,9 +1965,10 @@ static u8* state_field(u8* p, u8 tag, u8 len) {
 size_t m68k_serialize(const M68kCpu* cpu, u8* buffer, size_t capacity) {
     /* Header 8, register blocks 2 + 32 each, and the scalar fields. */
     const bool save_loop = cpu->loop_active || cpu->loop_prefetched;
+    const bool save_fault_state = cpu->halted || cpu->fault_handler_pending;
     const size_t need =
         8 + (2 + 32) * 2 + (2 + 4) * 6 + (2 + 2) + (2 + 4) + (2 + 6) + (2 + 8) + (2 + 4) +
-        (save_loop ? 2 + 10 : 0);
+        (save_loop ? 2 + 10 : 0) + (save_fault_state ? 2 + 2 : 0);
 
     if (buffer == NULL) return need;
     if (capacity < need) return 0;
@@ -2040,6 +2040,11 @@ size_t m68k_serialize(const M68kCpu* cpu, u8* buffer, size_t capacity) {
         p += 10;
     }
 
+    if (save_fault_state) {
+        p = state_field(p, M68K_TAG_FAULT_STATE, 2);
+        *p++ = cpu->halted;
+        *p++ = cpu->fault_handler_pending;
+    }
     return (size_t)(p - buffer);
 }
 
@@ -2051,6 +2056,8 @@ bool m68k_deserialize(M68kCpu* cpu, const u8* buffer, size_t length) {
     const u8* p = buffer + 8;
     const u8* end = buffer + length;
 
+    cpu->halted = false;
+    cpu->fault_handler_pending = false;
     cpu->loop_active = false;
     cpu->loop_prefetched = false;
     while (p < end) {
@@ -2128,6 +2135,11 @@ bool m68k_deserialize(M68kCpu* cpu, const u8* buffer, size_t length) {
                 cpu->loop_dbcc = state_get_16(p + 6);
                 cpu->loop_active = p[8] != 0;
                 cpu->loop_prefetched = p[9] != 0;
+                break;
+            case M68K_TAG_FAULT_STATE:
+                if (len != 2) return false;
+                cpu->halted = p[0] != 0;
+                cpu->fault_handler_pending = p[1] != 0;
                 break;
             default:
                 break; /* unknown tags are skipped */

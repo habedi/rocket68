@@ -136,6 +136,7 @@ void test_regression_68010_loop_mode_restart(void);
 void test_regression_68010_movem_restart(void);
 void test_regression_68010_movem_long_store_restart(void);
 void test_regression_68010_tas_restart(void);
+void test_regression_68010_double_fault(void);
 void test_regression_save_state_preserves_model(void);
 void test_regression_loader_validates_hex_and_count(void);
 

@@ -406,6 +406,7 @@ void test_moves(void) {
     m68k_write_16(&cpu, 26, 0x1000);
     m68k_write_32(&cpu, 0x20, 0x200);  // Vector 8
     cpu.a_regs[7].l = 0x400;
+    cpu.ssp = 0x400;
     m68k_step(&cpu);
     assert(cpu.pc == 0x200);
 

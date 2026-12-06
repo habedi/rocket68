@@ -152,6 +152,7 @@ int main(void) {
     test_regression_68010_movem_restart();
     test_regression_68010_movem_long_store_restart();
     test_regression_68010_tas_restart();
+    test_regression_68010_double_fault();
     test_regression_save_state_preserves_model();
     test_regression_loader_validates_hex_and_count();
 

@@ -162,6 +162,8 @@ typedef struct M68kCpu {
     u32 ssp;                    /**< Supervisor stack pointer shadow. */
     bool stopped;               /**< STOP state latch. */
     bool trace_pending;         /**< Trace pending latch. */
+    bool halted;                /**< Double bus-fault halt latch cleared by reset. */
+    bool fault_handler_pending; /**< Group-0 handler opcode has yet to be fetched. */
     int exception_thrown;       /**< Exception state marker. */
     int exception_depth;        /**< Nesting depth of active exception processing. */
     bool in_address_error;      /**< Address error re-entry guard. */
@@ -242,6 +244,8 @@ void m68k_init(M68kCpu* cpu, u8* memory, u32 memory_size);
 
 /**
  * @brief Reset CPU state and load initial vectors from memory.
+ *
+ * Clears the 68010 double bus-fault halt latch before loading the vectors.
  * @param cpu CPU context.
  */
 void m68k_reset(M68kCpu* cpu);

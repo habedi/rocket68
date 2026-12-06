@@ -2591,6 +2591,109 @@ static void fault_write32(M68kCpu* cpu, u32 address, u32 value) {
     fault_write16(cpu, address + 2, (u16)value);
 }
 
+static u16 double_fault_read(M68kCpu* cpu, u32 address) {
+    cpu->memory[0x300]++;
+    if (address == 0x200 || (address == 0x400 && cpu->memory[0x301] == 2)) {
+        m68k_raise_bus_error(cpu);
+        return 0;
+    }
+    return (u16)((cpu->memory[address] << 8) | cpu->memory[address + 1]);
+}
+
+static u32 double_fault_vector(M68kCpu* cpu, u32 address) {
+    cpu->memory[0x302]++;
+    if ((address == 8 && cpu->memory[0x301] == 1) ||
+        (address == 0 && cpu->memory[0x301] == 3)) {
+        m68k_raise_bus_error(cpu);
+        return 0;
+    }
+    const u8* p = cpu->memory + address;
+    return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3];
+}
+
+static void double_fault_interrupt_stack(M68kCpu* cpu, u32 address, u16 value) {
+    if (address == 0x7FE && cpu->memory[0x303]++ == 0) {
+        m68k_raise_bus_error(cpu);
+        return;
+    }
+    fault_write16(cpu, address, value);
+}
+
+void test_regression_68010_double_fault(void) {
+    for (unsigned scenario = 0; scenario < 6; scenario++) {
+        M68kCpu cpu, restored;
+        u8 memory[4096] = {0}, blob[256];
+        m68k_init(&cpu, memory, sizeof(memory));
+        m68k_set_model(&cpu, M68K_MODEL_68010);
+        m68k_write_32(&cpu, 0, 0x800);
+        m68k_write_32(&cpu, 4, 0x100);
+        m68k_write_32(&cpu, 8, 0x400);
+        m68k_write_32(&cpu, 12, 0x400);
+        m68k_write_32(&cpu, 31 * 4, 0x500);
+        m68k_write_16(&cpu, 0x100, 0x3010); /* MOVE.W (A0),D0 */
+        m68k_write_16(&cpu, 0x400, 0x7001); /* MOVEQ #1,D0 */
+        m68k_write_16(&cpu, 0x500, 0x7002); /* MOVEQ #2,D0 */
+        m68k_reset(&cpu);
+        cpu.a_regs[0].l = scenario == 4 ? 0x201 : 0x200;
+        m68k_set_read16_callback(&cpu, double_fault_read);
+        m68k_set_read32_callback(&cpu, double_fault_vector);
+        memory[0x301] = (u8)scenario;
+
+        if (scenario == 0) {
+            cpu.a_regs[7].l = 0x2000;
+            m68k_set_write16_callback(&cpu, fault_write16);
+        } else if (scenario == 4) {
+            cpu.a_regs[7].l = 0x801;
+        }
+        if (scenario == 3) {
+            m68k_reset(&cpu);
+            assert(memory[0x302] == 1); /* Stop before reading the initial PC. */
+        } else {
+            if (scenario == 5) {
+                m68k_set_write16_callback(&cpu, double_fault_interrupt_stack);
+                m68k_set_irq(&cpu, 7);
+                memory[0x301] = 2;
+            }
+            m68k_step(&cpu);
+            if (scenario == 2 || scenario == 5) {
+                assert(cpu.pc == 0x400);
+                assert(memory[0x302] == 1); /* Only the bus-error vector was read. */
+                assert(cpu.exception_thrown == 2);
+                size_t length = m68k_serialize(&cpu, blob, sizeof(blob));
+                assert(length && m68k_deserialize(&cpu, blob, length));
+                m68k_set_irq(&cpu, 7);
+                m68k_step(&cpu); /* Fault during the first handler fetch. */
+                assert(cpu.pc == 0x400);
+            } else if (scenario == 0 || scenario == 4) {
+                assert(cpu.a_regs[7].l == (scenario == 0 ? 0x1FFE : 0x7FF));
+                assert(memory[0x302] == 0); /* Stop before fetching the vector. */
+            }
+        }
+
+        const u8 reads = memory[0x300], vectors = memory[0x302];
+        const u32 pc = cpu.pc, sp = cpu.a_regs[7].l;
+        assert(cpu.halted);
+        m68k_set_irq(&cpu, 7);
+        m68k_execute(&cpu, 500);
+        assert(cpu.pc == pc && cpu.a_regs[7].l == sp && cpu.d_regs[0].l == 0);
+        assert(memory[0x300] == reads && memory[0x302] == vectors);
+        assert(cpu.exception_depth == 0 && cpu.nmi_pending);
+
+        size_t length = m68k_serialize(&cpu, blob, sizeof(blob));
+        m68k_init(&restored, memory, sizeof(memory));
+        assert(length && m68k_deserialize(&restored, blob, length));
+        assert(restored.halted);
+        m68k_step(&restored);
+        assert(restored.pc == pc && restored.a_regs[7].l == sp && restored.nmi_pending);
+
+        memory[0x301] = 0;
+        m68k_write_16(&restored, 0x100, 0x7003); /* MOVEQ #3,D0 */
+        m68k_reset(&restored);
+        m68k_step(&restored);
+        assert(restored.pc == 0x102 && restored.d_regs[0].l == 3);
+    }
+}
+
 void test_regression_callback_bus_error(void) {
     /* MOVE.B/W/L (A0),D0, MOVE.B/W/L D0,(A0), and an opcode fetch. */
     const u16 opcodes[] = {0x1010, 0x3010, 0x2010, 0x1080, 0x3080, 0x2080, 0};
