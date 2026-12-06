@@ -904,15 +904,19 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         const bool opcode_fetch = cpu->fault_program_access && !cpu->fault_pc_valid &&
                                   address == cpu->ppc && address == cpu->pc;
 
-        const bool has_next_write = (restart & M68K_FORMAT8_MOVE_NEXT) != 0;
-        const u32 next_address = has_next_write ? cpu->fault_next_address : 0;
-        const u16 next_word = has_next_write ? cpu->fault_next_word : 0;
-        const u16 move_flags = (restart & M68K_FORMAT8_MOVE_LONG) ? cpu->fault_move_flags : 0;
+        const bool move_read = (restart & M68K_FORMAT8_MOVE_READ) != 0;
+        const bool move_long = (restart & M68K_FORMAT8_MOVE_LONG) != 0;
+        const bool has_next = (restart & M68K_FORMAT8_MOVE_NEXT) != 0;
+        const u32 next_address = has_next ? cpu->fault_next_address : 0;
+        const u16 next_word = (has_next || (move_read && move_long)) ? cpu->fault_next_word : 0;
+        const u16 move_flags = (move_long && !move_read) ? cpu->fault_move_flags : 0;
+        const u16 move_opcode = move_read ? cpu->fault_move_opcode : 0;
 
-        // shortcut: opcode fetches and MOVE writes have resumable state until more continuations are modeled.
-        for (int offset = M68K_FORMAT8_NEXT_WORD + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
+        // shortcut: only opcode fetches and MOVE operand cycles have resumable state.
+        for (int offset = M68K_FORMAT8_MOVE_OPCODE + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
             m68k_push_16(cpu, 0);
         }
+        m68k_push_16(cpu, move_opcode);
         m68k_push_16(cpu, next_word);
         m68k_push_16(cpu, (u16)next_address);
         m68k_push_16(cpu, (u16)(next_address >> 16));

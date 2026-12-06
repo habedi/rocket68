@@ -38,15 +38,18 @@ void m68k_write_size(M68kCpu* cpu, u32 address, u32 value, M68kSize size);
 
 enum {
     M68K_FORMAT8_SIZE = 58,
+    M68K_FORMAT8_DATA_INPUT = 20,
     M68K_FORMAT8_INTERNAL = 26,
     M68K_FORMAT8_WRITEBACK_VALUE = 28,
     M68K_FORMAT8_MOVE_CCR = 32,
     M68K_FORMAT8_NEXT_ADDRESS = 34,
     M68K_FORMAT8_NEXT_WORD = 38,
+    M68K_FORMAT8_MOVE_OPCODE = 40,
     M68K_FORMAT8_RESTART_OPCODE = 1,
     M68K_FORMAT8_MOVE_WRITE = 0x10,
     M68K_FORMAT8_MOVE_LONG = 0x20,
     M68K_FORMAT8_MOVE_NEXT = 0x40,
+    M68K_FORMAT8_MOVE_READ = 0x80,
     M68K_FORMAT8_WRITEBACK = 8,
     M68K_FORMAT8_SSW_RR = 0x8000,
     M68K_FORMAT8_SSW_BYTE = 0x0100
@@ -147,6 +150,7 @@ void m68k_exec_nbcd(M68kCpu* cpu, u16 opcode);
 
 void m68k_exec_move(M68kCpu* cpu, u16 opcode);
 void m68k_finish_move_write(M68kCpu* cpu, u32 address, u16 value, M68kSize size, bool completed);
+void m68k_finish_move_read(M68kCpu* cpu, u32 address, u16 input, bool completed);
 void m68k_exec_moveq(M68kCpu* cpu, u16 opcode);
 void m68k_exec_movem(M68kCpu* cpu, u16 opcode);
 void m68k_exec_movep(M68kCpu* cpu, u16 opcode);

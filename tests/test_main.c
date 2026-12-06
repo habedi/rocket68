@@ -145,6 +145,8 @@ int main(void) {
     test_regression_68010_format8();
     test_regression_68010_move_write_restart();
     test_regression_68010_move_long_write_restart();
+    test_regression_68010_move_source_restart();
+    test_regression_68010_move_source_addressing();
     test_regression_68010_loop_mode();
     test_regression_save_state_preserves_model();
     test_regression_loader_validates_hex_and_count();

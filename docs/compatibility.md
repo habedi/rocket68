@@ -7,7 +7,7 @@ This page lists current compatibility notes and scope limits based on the curren
 - `m68k_set_model` selects the CPU profile per instance; the default is `M68K_MODEL_68000`.
 - On the 68000 profile the later-family instructions (`MOVEC`, `MOVES`, `RTD`, and `BKPT`) raise illegal-instruction exceptions, matching real hardware.
 - The 68010 profile enables `MOVEC`, `MOVES`, `RTD`, `BKPT`, and `MOVE from CCR`. It requires supervisor mode for `MOVE from SR`.
-- The 68010 uses format 0 for ordinary exceptions and a 58-byte format 8 frame for bus and address errors. `RTE` can retry an opcode fetch, a `MOVE.B` or `MOVE.W` destination write, or the failed word of a split `MOVE.L` destination write outside loop mode. A handler can complete a supported write and set the frame's rerun bit to skip that bus cycle. `RTE` raises vector 14 for unsupported continuations, including operand reads and writes reported through a 32-bit callback.
+- The 68010 uses format 0 for ordinary exceptions and a 58-byte format 8 frame for bus and address errors. `RTE` can retry an opcode fetch and resume `MOVE` operand accesses outside loop mode, including either word of a split `MOVE.L` transfer. A handler can complete a supported bus cycle and set the frame's rerun bit. For a read, the handler supplies the value in the frame's data input buffer. `RTE` raises vector 14 for unsupported continuations, including aggregate 32-bit callbacks and instruction extension fetches.
 - Eligible one-word instructions can run in a DBcc loop without repeated instruction fetches. Loop state survives save and restore.
 - The 68010 still uses 68000 timing for many instructions. Loop timing and the internal words in format 8 frames are approximate.
 
@@ -46,7 +46,7 @@ This page lists current compatibility notes and scope limits based on the curren
 
 - `VBR`, `SFC`, and `DFC` fields exist and are accessible through `MOVEC`.
 - Exception vector fetch uses `VBR + vector * 4`; `m68k_reset` clears `VBR` to zero, matching 68010-class reset behavior, so the base is zero unless a program moves it.
-- `SFC`/`DFC` values are stored but not used to drive bus access behavior.
+- `MOVES` drives SFC on operand reads and DFC on operand writes.
 
 ## Context Save/Restore Format
 

@@ -22,37 +22,15 @@ void m68k_finish_move_write(M68kCpu* cpu, u32 address, u16 value, M68kSize size,
     }
 }
 
-void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
-    int size_bits = (opcode >> 12) & 0x3;
-    M68kSize size;
-    switch (size_bits) {
-        case 1:
-            size = SIZE_BYTE;
-            break;
-        case 3:
-            size = SIZE_WORD;
-            break;
-        case 2:
-            size = SIZE_LONG;
-            break;
-        default:
-            return;
-    }
+static M68kSize move_size(u16 opcode) {
+    return ((opcode >> 12) & 3) == 1 ? SIZE_BYTE : ((opcode >> 12) & 3) == 3 ? SIZE_WORD : SIZE_LONG;
+}
 
-    int dest_reg = (opcode >> 9) & 0x7;
-    int dest_mode = (opcode >> 6) & 0x7;
-    int src_mode = (opcode >> 3) & 0x7;
-    int src_reg = opcode & 0x7;
-
-    /* PC-relative, immediate, and reserved destinations, as well as
-     * MOVEA.B (byte destination to an address register), are invalid
-     * encodings and trap before any state changes. */
-    if ((dest_mode == 7 && dest_reg > 1) || (dest_mode == 1 && size == SIZE_BYTE)) {
-        m68k_exception(cpu, 4);
-        return;
-    }
-
-    M68kEA src_ea = m68k_calc_ea(cpu, src_mode, src_reg, size);
+static void move_to_destination(M68kCpu* cpu, u16 opcode, M68kSize size, u32 value) {
+    int dest_reg = (opcode >> 9) & 7;
+    int dest_mode = (opcode >> 6) & 7;
+    int src_mode = (opcode >> 3) & 7;
+    int src_reg = opcode & 7;
     u32 pc_after_src = cpu->pc;
 
     /* Destination (An)+ and -(An) commits interact with write faults:
@@ -84,14 +62,14 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
     }
 
     u16 full_flags = 0;
-    if (size == SIZE_BYTE && (s8)src_ea.value < 0)
+    if (size == SIZE_BYTE && (s8)value < 0)
         full_flags |= M68K_SR_N;
-    else if (size == SIZE_WORD && (s16)src_ea.value < 0)
+    else if (size == SIZE_WORD && (s16)value < 0)
         full_flags |= M68K_SR_N;
-    else if (size == SIZE_LONG && (s32)src_ea.value < 0)
+    else if (size == SIZE_LONG && (s32)value < 0)
         full_flags |= M68K_SR_N;
-    if ((size == SIZE_BYTE && (u8)src_ea.value == 0) ||
-        (size == SIZE_WORD && (u16)src_ea.value == 0) || (size == SIZE_LONG && src_ea.value == 0)) {
+    if ((size == SIZE_BYTE && (u8)value == 0) ||
+        (size == SIZE_WORD && (u16)value == 0) || (size == SIZE_LONG && value == 0)) {
         full_flags |= M68K_SR_Z;
     }
 
@@ -100,10 +78,10 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
     if (dest_ea.is_reg && !dest_ea.is_addr) {
         u32 mask = (size == SIZE_BYTE) ? 0xFF : (size == SIZE_WORD) ? 0xFFFF : 0xFFFFFFFF;
         u32 current = cpu->d_regs[dest_ea.reg_num].l;
-        cpu->d_regs[dest_ea.reg_num].l = (current & ~mask) | (src_ea.value & mask);
+        cpu->d_regs[dest_ea.reg_num].l = (current & ~mask) | (value & mask);
         cpu->sr = (cpu->sr & ~ccr_mask) | full_flags;
     } else if (dest_ea.is_reg && dest_ea.is_addr) {
-        u32 val = src_ea.value;
+        u32 val = value;
         if (size == SIZE_WORD) val = (s32)(s16)val;
         cpu->a_regs[dest_ea.reg_num].l = val;
     } else {
@@ -131,13 +109,13 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
                     fault_flags = old_flags;
                 } else {
                     fault_flags = 0;
-                    if (src_ea.value & 0x8000) fault_flags |= M68K_SR_N;
-                    if ((u16)src_ea.value == 0) fault_flags |= M68K_SR_Z;
+                    if (value & 0x8000) fault_flags |= M68K_SR_N;
+                    if ((u16)value == 0) fault_flags |= M68K_SR_Z;
                 }
             } else if ((dest_mode == 5 || dest_mode == 6) && src_reg_imm) {
                 fault_flags = old_flags & (M68K_SR_V | M68K_SR_C);
-                if (src_ea.value & 0x80000000u) fault_flags |= M68K_SR_N;
-                if ((src_ea.value >> 16) == 0) fault_flags |= M68K_SR_Z;
+                if (value & 0x80000000u) fault_flags |= M68K_SR_N;
+                if ((value >> 16) == 0) fault_flags |= M68K_SR_Z;
             }
             cpu->sr = (cpu->sr & ~ccr_mask) | fault_flags;
         } else {
@@ -173,8 +151,8 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
             if (split_long) {
                 bool reverse = dest_mode == 4;
                 u32 address = dest_ea.address;
-                u16 high = (u16)(src_ea.value >> 16);
-                u16 low = (u16)src_ea.value;
+                u16 high = (u16)(value >> 16);
+                u16 low = (u16)value;
                 cpu->fault_restart |= M68K_FORMAT8_MOVE_LONG | M68K_FORMAT8_MOVE_NEXT;
                 cpu->fault_next_address = reverse ? address : address + 2;
                 cpu->fault_next_word = reverse ? high : low;
@@ -191,8 +169,8 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
          * goes low word first, faulting on the higher address. */
         if (dest_mode == 4) {
             if (size == SIZE_LONG) {
-                m68k_write_16(cpu, dest_ea.address + 2, (u16)src_ea.value);
-                m68k_write_16(cpu, dest_ea.address, (u16)(src_ea.value >> 16));
+                m68k_write_16(cpu, dest_ea.address + 2, (u16)value);
+                m68k_write_16(cpu, dest_ea.address, (u16)(value >> 16));
                 cpu->cycles_remaining -= fault_refund;
                 cpu->a_regs[dest_reg].l = commit_value;
                 cpu->sr = (cpu->sr & ~ccr_mask) | full_flags;
@@ -205,7 +183,7 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
                 cpu->fault_bus_word_valid = true;
             }
         }
-        m68k_write_size(cpu, dest_ea.address, src_ea.value, size);
+        m68k_write_size(cpu, dest_ea.address, value, size);
         if (restartable_write) cpu->fault_restart = 0;
         cpu->cycles_remaining -= fault_refund;
         cpu->fault_bus_word_valid = false;
@@ -216,6 +194,74 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
             cpu->sr = (cpu->sr & ~ccr_mask) | full_flags;
         }
     }
+}
+
+void m68k_finish_move_read(M68kCpu* cpu, u32 address, u16 input, bool completed) {
+    u16 opcode = cpu->fault_move_opcode;
+    u16 restart = cpu->fault_restart;
+    M68kSize size = move_size(opcode);
+
+    cpu->ir = opcode;
+    unsigned source = opcode & 0x3F;
+    cpu->operand_program_space = source == 0x3A || source == 0x3B;
+    u32 value = completed ? input : m68k_read_size(cpu, address, size == SIZE_LONG ? SIZE_WORD : size);
+    if (size == SIZE_LONG) {
+        if (restart & M68K_FORMAT8_MOVE_NEXT) {
+            // Keep the first word in the frame if the second read faults.
+            cpu->fault_next_word = (u16)value;
+            cpu->fault_restart &= ~M68K_FORMAT8_MOVE_NEXT;
+            value = m68k_read_16(cpu, cpu->fault_next_address);
+        }
+        value |= (u32)cpu->fault_next_word << 16;
+    } else if (size == SIZE_BYTE) {
+        value &= 0xFF;
+    }
+    cpu->operand_program_space = false;
+    cpu->fault_restart = 0;
+    if (restart & M68K_FORMAT8_WRITEBACK) {
+        cpu->a_regs[restart & 7].l = cpu->fault_writeback;
+    }
+    move_to_destination(cpu, opcode, size, value);
+}
+
+void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
+    if (!(opcode & 0x3000)) return;
+    M68kSize size = move_size(opcode);
+    int dest_reg = (opcode >> 9) & 7;
+    int dest_mode = (opcode >> 6) & 7;
+    int src_mode = (opcode >> 3) & 7;
+    int src_reg = opcode & 7;
+
+    /* Illegal destinations must trap before resolving the source. */
+    if ((dest_mode == 7 && dest_reg > 1) || (dest_mode == 1 && size == SIZE_BYTE)) {
+        m68k_exception(cpu, 4);
+        return;
+    }
+
+    bool memory_source = src_mode >= 2 && (src_mode != 7 || src_reg < 4);
+    if (cpu->model == M68K_MODEL_68010 && memory_source && !cpu->loop_active &&
+        (size != SIZE_LONG || !cpu->read32_cb)) {
+        /* Retain the resolved address and defer postincrement until both words are read. */
+        M68kEA source = m68k_calc_ea_addr(cpu, src_mode == 3 ? 2 : src_mode, src_reg, size);
+        cpu->fault_restart = M68K_FORMAT8_MOVE_READ;
+        cpu->fault_move_opcode = opcode;
+        cpu->fault_pc = cpu->pc;
+        cpu->fault_pc_valid = true;
+        if (src_mode == 3) {
+            cpu->fault_restart |= M68K_FORMAT8_WRITEBACK | src_reg;
+            cpu->fault_writeback = source.address + ((size == SIZE_BYTE && src_reg == 7) ? 2 : size);
+        }
+        if (size == SIZE_LONG) {
+            cpu->fault_restart |= M68K_FORMAT8_MOVE_LONG | M68K_FORMAT8_MOVE_NEXT;
+            cpu->fault_next_address = source.address + 2;
+            cpu->fault_next_word = 0;
+        }
+        m68k_finish_move_read(cpu, source.address, 0, false);
+        return;
+    }
+
+    M68kEA source = m68k_calc_ea(cpu, src_mode, src_reg, size);
+    move_to_destination(cpu, opcode, size, source.value);
 }
 
 void m68k_exec_moveq(M68kCpu* cpu, u16 opcode) {
