@@ -143,6 +143,7 @@ int main(void) {
     test_regression_group0_fault_suppresses_trace();
     test_regression_68010_bus_behavior();
     test_regression_68010_format8();
+    test_regression_68010_rte_frame_reads();
     test_regression_68010_move_write_restart();
     test_regression_68010_move_long_write_restart();
     test_regression_68010_move_source_restart();

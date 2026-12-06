@@ -62,6 +62,7 @@ This document outlines the implemented features and the future goals for the pro
 - [x] 68010 restart and software completion of MOVEM transfers, with progress across the register list
 - [x] 68010 restart and software completion of the TAS read-modify-write cycle
 - [x] 68010 halt on a second fault during group-0 exception entry or a reset vector fault
+- [x] 68010 format 8 RTE accessibility probe and halt on a subsequent frame-read fault
 - [ ] Remaining 68010 operand restart and software-completed bus cycles, plus cycle-accurate timing
 - [ ] Instruction support and model profiles for 68020, 68030, and 68040 CPUs
 - [ ] Full 68010+ exception vector base handling (`VBR` applied to exception/interrupt vector fetch)

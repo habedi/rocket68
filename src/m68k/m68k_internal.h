@@ -38,6 +38,7 @@ void m68k_write_size(M68kCpu* cpu, u32 address, u32 value, M68kSize size);
 
 enum {
     M68K_FORMAT8_SIZE = 58,
+    M68K_FORMAT8_VERSION_MASK = 0x3C00,
     M68K_FORMAT8_DATA_INPUT = 20,
     M68K_FORMAT8_INTERNAL = 26,
     M68K_FORMAT8_WRITEBACK_VALUE = 28,

@@ -168,7 +168,7 @@ typedef struct M68kCpu {
     int exception_depth;        /**< Nesting depth of active exception processing. */
     bool in_address_error;      /**< Address error re-entry guard. */
     u8 memory_callback_state;   /**< Internal callback state: idle, active, or fault reported. */
-    bool in_bus_error;          /**< Bus error re-entry guard. */
+    bool in_bus_error;          /**< Bus error re-entry and double-fault guard. */
     u32 fault_address;          /**< Fault address latched for exception frames. */
     u32 fault_pc;               /**< PC value pushed in group-0 frames when valid. */
     u16 fault_ir;               /**< Fault IR latched for exception frames. */

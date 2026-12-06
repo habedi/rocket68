@@ -1820,6 +1820,67 @@ void test_regression_68010_format8(void) {
     assert(m68k_read_16(&cpu, sp + 6) == 0x800C);
 }
 
+static u16 regression_68010_rte_read(M68kCpu* cpu, u32 address) {
+    if (address >= 0x800 && address < 0x83A) {
+        u8 offset = (u8)(address - 0x800);
+        cpu->memory[0x610 + cpu->memory[0x600]++] = offset;
+        if (offset == cpu->memory[0x601]) {
+            m68k_raise_bus_error(cpu);
+            return 0;
+        }
+    }
+    return regression_flat_read16_cb(cpu, address);
+}
+
+void test_regression_68010_rte_frame_reads(void) {
+    const u8 fault_offsets[] = {0xFF, 2, 26, 56, 8, 12, 54, 56, 56};
+    const u8 expected_reads[] = {
+        0, 2, 4, 6, 26, 56, 8, 10, 12, 16, 20, 24,
+        28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54,
+    };
+    const u8 expected_count[] = {26, 2, 5, 6, 7, 9, 26, 5, 4};
+    for (unsigned i = 0; i < sizeof(fault_offsets); i++) {
+        M68kCpu cpu;
+        u8 memory[4096] = {0}, original_frame[58];
+        m68k_init(&cpu, memory, sizeof(memory));
+        m68k_set_model(&cpu, M68K_MODEL_68010);
+        m68k_write_32(&cpu, 0, 0x800);
+        m68k_write_32(&cpu, 4, 0x100);
+        m68k_write_32(&cpu, 8, 0x400);
+        m68k_write_32(&cpu, 14 * 4, 0x500);
+        m68k_write_16(&cpu, 0x100, 0x4E73); /* RTE */
+        m68k_write_16(&cpu, 0x800, M68K_SR_Z);
+        m68k_write_32(&cpu, 0x802, 0x200);
+        m68k_write_16(&cpu, 0x806, i == 8 ? 0 : 0x8008);
+        m68k_write_16(&cpu, 0x81A, i == 7 ? 0x0401 : 1); /* Version and opcode retry tag. */
+        memcpy(original_frame, memory + 0x800, sizeof(original_frame));
+        m68k_reset(&cpu);
+        cpu.usp = 0x900;
+        memory[0x601] = fault_offsets[i];
+        m68k_set_read16_callback(&cpu, regression_68010_rte_read);
+
+        m68k_step(&cpu);
+        assert(memory[0x600] == expected_count[i]);
+        assert(memcmp(memory + 0x610, expected_reads, expected_count[i]) == 0);
+        assert(memcmp(memory + 0x800, original_frame, sizeof(original_frame)) == 0);
+        if (i == 0 || i == 8) {
+            assert(cpu.pc == 0x200 && cpu.sr == M68K_SR_Z && cpu.a_regs[7].l == 0x900);
+            assert(cpu.ssp == (i == 0 ? 0x83A : 0x808) && !cpu.halted);
+        } else if (i <= 3) {
+            assert(cpu.pc == 0x400 && cpu.exception_thrown == 2 && cpu.a_regs[7].l == 0x800 - 58);
+            assert(m68k_read_32(&cpu, cpu.a_regs[7].l + 10) == 0x800u + fault_offsets[i]);
+            assert(cpu.sr == 0x2700 && !cpu.halted);
+        } else if (i == 7) {
+            assert(cpu.pc == 0x500 && cpu.exception_thrown == 14 && cpu.a_regs[7].l == 0x7F8);
+            assert(cpu.sr == 0x2700 && !cpu.halted);
+        } else {
+            assert(cpu.halted && cpu.exception_thrown == 0);
+            assert(cpu.a_regs[7].l == 0x800 && cpu.sr == 0x2700);
+            assert(!cpu.in_bus_error && !cpu.fault_trap_active);
+        }
+    }
+}
+
 static u16 regression_68010_read_source(M68kCpu* cpu, u32 address) {
     if (address == 0x200) cpu->memory[0x600]++;
     return regression_flat_read16_cb(cpu, address);
