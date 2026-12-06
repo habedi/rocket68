@@ -196,7 +196,7 @@ static void move_to_destination(M68kCpu* cpu, u16 opcode, M68kSize size, u32 val
 }
 
 void m68k_finish_move_read(M68kCpu* cpu, u32 address, u16 input, bool completed) {
-    u16 opcode = cpu->fault_move_opcode;
+    u16 opcode = cpu->fault_transfer_opcode;
     u16 restart = cpu->fault_restart;
     M68kSize size = move_size(opcode);
 
@@ -243,7 +243,7 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
         /* Retain the resolved address and defer postincrement until both words are read. */
         M68kEA source = m68k_calc_ea_addr(cpu, src_mode == 3 ? 2 : src_mode, src_reg, size);
         cpu->fault_restart = M68K_FORMAT8_MOVE_READ;
-        cpu->fault_move_opcode = opcode;
+        cpu->fault_transfer_opcode = opcode;
         cpu->fault_pc = cpu->pc;
         cpu->fault_pc_valid = true;
         if (src_mode == 3) {
@@ -315,17 +315,83 @@ void m68k_exec_unlk(M68kCpu* cpu, u16 opcode) {
     cpu->a_regs[reg].l = value;
 }
 
+bool m68k_movem_valid(u16 opcode) {
+    bool load = (opcode & 0x0400) != 0;
+    unsigned mode = (opcode >> 3) & 7;
+    unsigned reg = opcode & 7;
+    return (opcode & 0xFB80) == 0x4880 && mode >= 2 && (mode != 7 || reg <= 3) &&
+           (load ? mode != 4 : mode != 3 && (mode != 7 || reg <= 1));
+}
+
+static u16 movem_word(M68kCpu* cpu, u32 address, u16 value, bool load, bool resumed, bool completed) {
+    if (!completed) {
+        if (load) value = m68k_read_16(cpu, address);
+        else m68k_write_16(cpu, address, value);
+    }
+    // Long RTE timing already includes the retried bus cycle.
+    if (!resumed) cpu->cycles_remaining -= 4;
+    return value;
+}
+
+void m68k_transfer_movem(M68kCpu* cpu, u32 address, u16 word, bool resumed, bool completed) {
+    u16 opcode = cpu->fault_transfer_opcode;
+    bool load = (opcode & 0x0400) != 0;
+    bool size_long = (opcode & 0x0040) != 0;
+    unsigned mode = (opcode >> 3) & 7;
+    unsigned reg = opcode & 7;
+    bool predecrement = mode == 4;
+    int stride = predecrement ? -2 : 2;
+
+    cpu->ir = opcode;
+    cpu->operand_program_space = mode == 7 && reg >= 2;
+    for (unsigned i = 0; i < 16; i++) {
+        u16 bit = (u16)(1u << i);
+        if (!(cpu->fault_movem_mask & bit)) continue;
+
+        unsigned index = predecrement ? 15 - i : i;
+        M68kRegister* target = index < 8 ? &cpu->d_regs[index] : &cpu->a_regs[index - 8];
+        if (!(cpu->fault_restart & M68K_FORMAT8_MOVEM_SECOND)) {
+            if (!load && !resumed) {
+                u32 value = predecrement && index == reg + 8 ? cpu->fault_writeback : target->l;
+                word = (u16)(size_long && !predecrement ? value >> 16 : value);
+                if (size_long) cpu->fault_next_word = (u16)(predecrement ? value >> 16 : value);
+            }
+            word = movem_word(cpu, address, word, load, resumed, completed);
+            if (size_long) {
+                if (load) cpu->fault_next_word = word;
+                cpu->fault_restart |= M68K_FORMAT8_MOVEM_SECOND;
+                address += stride;
+                resumed = false;
+                completed = false;
+            }
+        }
+        if (size_long) {
+            if (!resumed && !load) word = cpu->fault_next_word;
+            word = movem_word(cpu, address, word, load, resumed, completed);
+            cpu->fault_restart &= ~M68K_FORMAT8_MOVEM_SECOND;
+        }
+        if (load) {
+            target->l = size_long ? ((u32)cpu->fault_next_word << 16) | word : (u32)(s32)(s16)word;
+        }
+        cpu->fault_movem_mask &= ~bit;
+        address += stride;
+        resumed = false;
+        completed = false;
+    }
+    cpu->operand_program_space = false;
+    cpu->fault_restart = 0;
+    if (load) cpu->cycles_remaining -= 4;
+    if (mode == 3) cpu->a_regs[reg].l = address;
+    if (predecrement) cpu->a_regs[reg].l = address + 2;
+}
+
 void m68k_exec_movem(M68kCpu* cpu, u16 opcode) {
     bool dir_mem_to_reg = (opcode & 0x0400) != 0;
     bool size_long = (opcode & 0x0040) != 0;
     int mode = (opcode >> 3) & 0x7;
     int reg = opcode & 0x7;
 
-    bool invalid_ea =
-        (mode < 2) || (mode == 7 && reg == 4) || (mode == 7 && reg > 4) ||
-        (dir_mem_to_reg && mode == 4) ||
-        (!dir_mem_to_reg && (mode == 3 || (mode == 7 && (reg == 2 || reg == 3))));
-    if (invalid_ea) {
+    if (!m68k_movem_valid(opcode)) {
         m68k_exception(cpu, 4);
         return;
     }
@@ -347,15 +413,24 @@ void m68k_exec_movem(M68kCpu* cpu, u16 opcode) {
         addr = ea.address;
     }
 
-    int reg_count = 0;
-    for (int i = 0; i < 16; i++) {
-        if (mask & (1 << i)) reg_count++;
-    }
-    (void)reg_count;
     /* The memory-to-register form's trailing extra read is spent after
      * the transfers, so its 4 cycles are charged at the end. */
     cpu->cycles_remaining -= m68k_movem_ea_cycles(mode, reg, dir_mem_to_reg);
     if (dir_mem_to_reg) cpu->cycles_remaining += 4;
+
+    bool split_transfer = !size_long || mode == 4 ||
+                          (dir_mem_to_reg ? !cpu->read32_cb : !cpu->write32_cb);
+    if (cpu->model == M68K_MODEL_68010 && split_transfer) {
+        cpu->fault_pc = cpu->pc;
+        cpu->fault_pc_valid = true;
+        cpu->fault_restart = M68K_FORMAT8_MOVEM;
+        cpu->fault_transfer_opcode = opcode;
+        cpu->fault_movem_mask = mask;
+        cpu->fault_writeback = mode == 4 ? addr : 0;
+        cpu->fault_next_word = 0;
+        m68k_transfer_movem(cpu, mode == 4 ? addr - 2 : addr, 0, false, false);
+        return;
+    }
 
     /* A faulted transfer pushes the PC after the consumed words plus one
      * prefetch advance, for both directions. */

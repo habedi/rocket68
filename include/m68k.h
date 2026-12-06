@@ -173,10 +173,11 @@ typedef struct M68kCpu {
     u16 fault_output;           /**< 68010 data output buffer for a failed write. */
     u16 fault_ssw;              /**< Fault status word for exception frames. */
     u16 fault_restart;          /**< 68010 continuation for the active operand access. */
-    u32 fault_writeback;        /**< Address register value to commit after the access. */
+    u32 fault_writeback;        /**< Address register writeback or original MOVEM base. */
     u32 fault_next_address;     /**< Address of the pending second MOVE.L transfer. */
-    u16 fault_next_word;        /**< Pending write word or cached high word of a MOVE.L read. */
-    u16 fault_move_opcode;      /**< Opcode of a MOVE suspended during its source read. */
+    u16 fault_next_word;        /**< Pending write word or cached high word of a long read. */
+    u16 fault_transfer_opcode;  /**< Opcode of a suspended MOVE or MOVEM. */
+    u16 fault_movem_mask;       /**< MOVEM registers with transfers still pending. */
     u16 fault_move_flags;       /**< Condition codes to commit after a suspended MOVE.L. */
     bool fault_program_access;  /**< Fault access type marker. */
     bool fault_valid;           /**< Fault information validity flag. */

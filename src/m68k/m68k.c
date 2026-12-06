@@ -882,7 +882,8 @@ void m68k_exception(M68kCpu* cpu, int vector) {
     }
     cpu->exception_depth++;
     const u16 restart = cpu->fault_restart;
-    const u32 writeback = (restart & M68K_FORMAT8_WRITEBACK) ? cpu->fault_writeback : 0;
+    const bool movem = (restart & M68K_FORMAT8_MOVEM) != 0;
+    const u32 writeback = (movem || (restart & M68K_FORMAT8_WRITEBACK)) ? cpu->fault_writeback : 0;
     cpu->moves_access = false;
     cpu->fault_restart = 0;
     if (cpu->model == M68K_MODEL_68010) cpu->operand_program_space = false;
@@ -908,23 +909,25 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         const bool move_long = (restart & M68K_FORMAT8_MOVE_LONG) != 0;
         const bool has_next = (restart & M68K_FORMAT8_MOVE_NEXT) != 0;
         const u32 next_address = has_next ? cpu->fault_next_address : 0;
-        const u16 next_word = (has_next || (move_read && move_long)) ? cpu->fault_next_word : 0;
+        const u16 next_word = (movem || has_next || (move_read && move_long)) ? cpu->fault_next_word : 0;
         const u16 move_flags = (move_long && !move_read) ? cpu->fault_move_flags : 0;
-        const u16 move_opcode = move_read ? cpu->fault_move_opcode : 0;
+        const u16 transfer_opcode = (move_read || movem) ? cpu->fault_transfer_opcode : 0;
+        const u16 movem_mask = movem ? cpu->fault_movem_mask : 0;
         const bool save_loop = restart != 0 && cpu->loop_active;
         const u32 loop_pc = save_loop ? cpu->loop_pc : 0;
         const u16 loop_body = save_loop ? cpu->loop_body : 0;
         const u16 loop_dbcc = save_loop ? cpu->loop_dbcc : 0;
 
-        // shortcut: only opcode fetches and MOVE operand cycles have resumable state.
-        for (int offset = M68K_FORMAT8_LOOP_DBCC + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
+        // shortcut: only opcode fetches and MOVE/MOVEM operand cycles have resumable state.
+        for (int offset = M68K_FORMAT8_MOVEM_MASK + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
             m68k_push_16(cpu, 0);
         }
+        m68k_push_16(cpu, movem_mask);
         m68k_push_16(cpu, loop_dbcc);
         m68k_push_16(cpu, loop_body);
         m68k_push_16(cpu, (u16)loop_pc);
         m68k_push_16(cpu, (u16)(loop_pc >> 16));
-        m68k_push_16(cpu, move_opcode);
+        m68k_push_16(cpu, transfer_opcode);
         m68k_push_16(cpu, next_word);
         m68k_push_16(cpu, (u16)next_address);
         m68k_push_16(cpu, (u16)(next_address >> 16));

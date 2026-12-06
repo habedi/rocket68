@@ -2261,6 +2261,148 @@ void test_regression_68010_loop_mode_restart(void) {
     assert(cpu.pc == 0x500);
 }
 
+static u16 regression_68010_movem_read(M68kCpu* cpu, u32 address) {
+    if (address >= 0x200 && address <= 0x20A) {
+        cpu->memory[0x640 + (address - 0x200) / 2]++;
+        if (address == 0x206 && cpu->memory[0x646]) {
+            m68k_raise_bus_error(cpu);
+            return 0;
+        }
+    }
+    return regression_flat_read16_cb(cpu, address);
+}
+
+static void regression_68010_movem_write(M68kCpu* cpu, u32 address, u16 value) {
+    if (address >= 0x300 && address <= 0x30A) {
+        cpu->memory[0x648 + (address - 0x300) / 2]++;
+        if (address == 0x300u + cpu->memory[0x647] && cpu->memory[0x646]) {
+            m68k_raise_bus_error(cpu);
+            return;
+        }
+    }
+    assert(address + 1 < cpu->memory_size);
+    cpu->memory[address] = (u8)(value >> 8);
+    cpu->memory[address + 1] = (u8)value;
+}
+
+void test_regression_68010_movem_restart(void) {
+    for (unsigned load = 0; load < 2; load++) {
+        M68kCpu cpu;
+        u8 memory[4096] = {0};
+        m68k_init(&cpu, memory, sizeof(memory));
+        m68k_set_model(&cpu, M68K_MODEL_68010);
+        m68k_write_32(&cpu, 0, 0x800);
+        m68k_write_32(&cpu, 4, 0x100);
+        m68k_write_32(&cpu, 2 * 4, 0x400);
+        /* MOVEM.L (A0)+,D0-D1/A0 or MOVEM.W D0-D2,-(A0). */
+        m68k_write_16(&cpu, 0x100, load ? 0x4CD8 : 0x48A0);
+        m68k_write_16(&cpu, 0x102, load ? 0x0103 : 0xE000);
+        m68k_write_32(&cpu, 0x200, 0x12345678);
+        m68k_write_32(&cpu, 0x204, 0x89ABCDEF);
+        m68k_write_32(&cpu, 0x208, 0x55555555);
+        m68k_write_16(&cpu, 0x400, 0x4E73); /* RTE */
+        m68k_reset(&cpu);
+        cpu.a_regs[0].l = load ? 0x200 : 0x306;
+        cpu.d_regs[0].l = 0x1234;
+        cpu.d_regs[1].l = 0x5678;
+        cpu.d_regs[2].l = 0x9ABC;
+        m68k_set_read16_callback(&cpu, regression_68010_movem_read);
+        m68k_set_write16_callback(&cpu, regression_68010_movem_write);
+
+        memory[0x646] = 1;
+        memory[0x647] = 2;
+        m68k_step(&cpu);
+        u32 sp = cpu.a_regs[7].l;
+        assert(cpu.pc == 0x400 && sp == 0x800 - 58);
+        assert(m68k_read_32(&cpu, sp + 10) == (load ? 0x206 : 0x302));
+        assert(cpu.a_regs[0].l == (load ? 0x200 : 0x306));
+        if (load) {
+            assert(cpu.d_regs[0].l == 0x12345678 && cpu.d_regs[1].l == 0x5678);
+            assert(memory[0x640] == 1 && memory[0x641] == 1);
+            assert(memory[0x642] == 1 && memory[0x643] == 1 && memory[0x644] == 0);
+            m68k_write_32(&cpu, 0x200, 0);
+            m68k_write_16(&cpu, 0x204, 0);
+            /* A second fault must preserve the same point in the register list. */
+            m68k_step(&cpu);
+            assert(cpu.pc == 0x400 && cpu.a_regs[7].l == sp);
+            assert(cpu.d_regs[0].l == 0x12345678 && cpu.d_regs[1].l == 0x5678);
+            memory[0x646] = 0;
+        } else {
+            assert(memory[0x648] == 0 && memory[0x649] == 1 && memory[0x64A] == 1);
+            assert(m68k_read_16(&cpu, 0x304) == 0x9ABC);
+            memory[0x646] = 0;
+            m68k_write_16(&cpu, 0x302, m68k_read_16(&cpu, sp + 16));
+            m68k_write_16(&cpu, sp + 8, m68k_read_16(&cpu, sp + 8) | 0x8000);
+        }
+
+        m68k_step(&cpu);
+        assert(cpu.pc == 0x104 && cpu.a_regs[7].l == 0x800);
+        if (load) {
+            assert(cpu.d_regs[0].l == 0x12345678 && cpu.d_regs[1].l == 0x89ABCDEF);
+            assert(cpu.a_regs[0].l == 0x20C);
+            assert(memory[0x640] == 1 && memory[0x641] == 1 && memory[0x642] == 1);
+            assert(memory[0x643] == 3 && memory[0x644] == 1 && memory[0x645] == 1);
+        } else {
+            assert(cpu.a_regs[0].l == 0x300);
+            assert(memory[0x648] == 1 && memory[0x649] == 2 && memory[0x64A] == 1);
+            assert(m68k_read_32(&cpu, 0x300) == 0x12345678);
+        }
+    }
+}
+
+void test_regression_68010_movem_long_store_restart(void) {
+    M68kCpu cpu;
+    u8 memory[4096] = {0};
+    m68k_init(&cpu, memory, sizeof(memory));
+    m68k_set_model(&cpu, M68K_MODEL_68010);
+    m68k_write_32(&cpu, 0, 0x800);
+    m68k_write_32(&cpu, 4, 0x100);
+    m68k_write_32(&cpu, 2 * 4, 0x400);
+    m68k_write_16(&cpu, 0x100, 0x48E0); /* MOVEM.L D0-D1/A0,-(A0) */
+    m68k_write_16(&cpu, 0x102, 0xC080);
+    m68k_write_16(&cpu, 0x104, 0x48D1); /* MOVEM.L D0,(A1) */
+    m68k_write_16(&cpu, 0x106, 1);
+    m68k_write_16(&cpu, 0x400, 0x4E73); /* RTE */
+    m68k_reset(&cpu);
+    cpu.a_regs[0].l = 0x30C;
+    cpu.d_regs[0].l = 0x12345678;
+    cpu.d_regs[1].l = 0x89ABCDEF;
+    m68k_set_write16_callback(&cpu, regression_68010_movem_write);
+
+    memory[0x646] = 1;
+    memory[0x647] = 6;
+    m68k_step(&cpu);
+    u32 sp = cpu.a_regs[7].l;
+    assert(cpu.pc == 0x400 && sp == 0x800 - 58 && cpu.a_regs[0].l == 0x30C);
+    assert(m68k_read_32(&cpu, 0x308) == 0x30C);
+    assert(m68k_read_32(&cpu, sp + 10) == 0x306 && m68k_read_16(&cpu, sp + 16) == 0xCDEF);
+    assert(memory[0x64A] == 0 && memory[0x64B] == 1 && memory[0x64C] == 1 && memory[0x64D] == 1);
+
+    /* Both words of the active transfer come from the frame once the store has started. */
+    cpu.d_regs[1].l = 0;
+    memory[0x647] = 4;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400 && cpu.a_regs[7].l == sp && cpu.a_regs[0].l == 0x30C);
+    assert(m68k_read_32(&cpu, sp + 10) == 0x304 && m68k_read_16(&cpu, sp + 16) == 0x89AB);
+
+    memory[0x646] = 0;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x104 && cpu.a_regs[7].l == 0x800 && cpu.a_regs[0].l == 0x300);
+    assert(m68k_read_32(&cpu, 0x300) == 0x12345678);
+    assert(m68k_read_32(&cpu, 0x304) == 0x89ABCDEF);
+    assert(m68k_read_32(&cpu, 0x308) == 0x30C);
+    assert(memory[0x648] == 1 && memory[0x649] == 1 && memory[0x64A] == 2 && memory[0x64B] == 2);
+    assert(memory[0x64C] == 1 && memory[0x64D] == 1);
+
+    cpu.a_regs[1].l = 0x300;
+    cpu.d_regs[0].l = 0xAABBCCDD;
+    m68k_set_write32_callback(&cpu, regression_68010_write_long_aggregate);
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x108 && memory[0x614] == 1);
+    assert(m68k_read_32(&cpu, 0x300) == 0xAABBCCDD);
+    assert(memory[0x648] == 1 && memory[0x649] == 1);
+}
+
 void test_regression_save_state_preserves_model(void) {
     M68kCpu cpu1;
     M68kCpu cpu2;
