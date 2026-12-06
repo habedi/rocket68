@@ -1689,6 +1689,169 @@ void test_regression_group0_fault_suppresses_trace(void) {
     printf("Regression: group-0 fault suppresses trace test passed!\n");
 }
 
+static unsigned regression_fc_log[64];
+static size_t regression_fc_count;
+
+static void regression_record_fc(M68kCpu* cpu, unsigned fc) {
+    (void)cpu;
+    assert(regression_fc_count < sizeof(regression_fc_log) / sizeof(regression_fc_log[0]));
+    regression_fc_log[regression_fc_count++] = fc;
+}
+
+void test_regression_68010_bus_behavior(void) {
+    M68kCpu cpu;
+    u8 memory[4096] = {0};
+    m68k_init(&cpu, memory, sizeof(memory));
+    m68k_set_model(&cpu, M68K_MODEL_68010);
+    m68k_write_32(&cpu, 0, 0x800);
+    m68k_write_32(&cpu, 4, 0x100);
+    m68k_write_32(&cpu, 4 * 4, 0x400);
+    m68k_write_16(&cpu, 0x100, 0x4E7B); /* MOVEC D0,SFC */
+    m68k_write_16(&cpu, 0x102, 0x0000);
+    m68k_write_16(&cpu, 0x104, 0x4E7B); /* MOVEC D1,DFC */
+    m68k_write_16(&cpu, 0x106, 0x1001);
+    m68k_write_16(&cpu, 0x108, 0x0E68); /* MOVES.W (0,A0),D2 */
+    m68k_write_16(&cpu, 0x10A, 0x2000);
+    m68k_write_16(&cpu, 0x10C, 0);
+    m68k_write_16(&cpu, 0x10E, 0x0E50); /* MOVES.W D2,(A0) */
+    m68k_write_16(&cpu, 0x110, 0x2800);
+    m68k_write_16(&cpu, 0x112, 0x4250); /* CLR.W (A0) */
+    m68k_write_16(&cpu, 0x114, 0x40D0); /* MOVE SR,(A0) */
+    m68k_write_16(&cpu, 0x116, 0x42D0); /* MOVE CCR,(A0) */
+    m68k_write_16(&cpu, 0x118, 0x4848); /* BKPT #0 */
+    m68k_write_16(&cpu, 0x300, 0x1234);
+    m68k_reset(&cpu);
+    cpu.d_regs[0].l = 0xFFFFFFF9;
+    cpu.d_regs[1].l = 0xFFFFFFFA;
+    cpu.a_regs[0].l = 0x300;
+
+    m68k_step(&cpu);
+    m68k_step(&cpu);
+    regression_fc_count = 0;
+    m68k_set_fc_callback(&cpu, regression_record_fc);
+    m68k_step(&cpu);
+    assert(cpu.d_regs[2].l == 0x1234);
+    assert(regression_fc_count == 4);
+    assert(regression_fc_log[0] == M68K_FC_SUPV_PROG);
+    assert(regression_fc_log[1] == M68K_FC_SUPV_PROG);
+    assert(regression_fc_log[2] == M68K_FC_SUPV_PROG);
+    assert(regression_fc_log[3] == M68K_FC_USER_DATA);
+    assert(cpu.sfc == 1 && cpu.dfc == 2);
+
+    regression_fc_count = 0;
+    m68k_step(&cpu);
+    assert(regression_fc_count == 3);
+    assert(regression_fc_log[2] == M68K_FC_USER_PROG);
+
+    for (int i = 0; i < 3; i++) {
+        regression_fc_count = 0;
+        m68k_step(&cpu);
+        assert(regression_fc_count == 2);
+        assert(regression_fc_log[1] == M68K_FC_SUPV_DATA);
+    }
+
+    regression_fc_count = 0;
+    m68k_step(&cpu);
+    assert(regression_fc_log[1] == M68K_FC_INT_ACK);
+    assert(cpu.pc == 0x400);
+    assert(cpu.exception_thrown == 4);
+}
+
+static u16 regression_68010_retry_fetch(M68kCpu* cpu, u32 address) {
+    return address == 0x1000 ? 0x702A : regression_flat_read16_cb(cpu, address);
+}
+
+void test_regression_68010_format8(void) {
+    M68kCpu cpu;
+    u8 memory[4096] = {0};
+    m68k_init(&cpu, memory, sizeof(memory));
+    m68k_set_model(&cpu, M68K_MODEL_68010);
+    m68k_write_32(&cpu, 0, 0x800);
+    m68k_write_32(&cpu, 4, 0x1000);
+    m68k_write_32(&cpu, 2 * 4, 0x400);
+    m68k_write_32(&cpu, 3 * 4, 0x400);
+    m68k_write_32(&cpu, 14 * 4, 0x500);
+    m68k_write_16(&cpu, 0x400, 0x4E73); /* RTE */
+    m68k_write_16(&cpu, 0x100, 0x3080); /* MOVE.W D0,(A0) */
+    m68k_reset(&cpu);
+
+    m68k_step(&cpu);
+    u32 sp = cpu.a_regs[7].l;
+    assert(cpu.pc == 0x400);
+    assert(sp == 0x800 - 58);
+    assert(m68k_read_16(&cpu, sp) == 0x2700);
+    assert(m68k_read_32(&cpu, sp + 2) == 0x1000);
+    assert(m68k_read_16(&cpu, sp + 6) == 0x8008);
+    assert(m68k_read_16(&cpu, sp + 8) == (0x2080 | M68K_FC_SUPV_PROG));
+    assert(m68k_read_32(&cpu, sp + 10) == 0x1000);
+
+    m68k_step(&cpu);
+    assert(cpu.a_regs[7].l == 0x800);
+    assert(cpu.pc == 0x1000);
+    m68k_set_read16_callback(&cpu, regression_68010_retry_fetch);
+    m68k_step(&cpu);
+    assert(cpu.d_regs[0].l == 42);
+    assert(cpu.pc == 0x1002);
+
+    m68k_set_pc(&cpu, 0x100);
+    cpu.a_regs[0].l = 0x301;
+    m68k_step(&cpu);
+    sp = cpu.a_regs[7].l;
+    assert(cpu.pc == 0x400);
+    assert(sp == 0x800 - 58);
+    assert(m68k_read_16(&cpu, sp + 6) == 0x800C);
+    assert(m68k_read_16(&cpu, sp + 8) == M68K_FC_SUPV_DATA);
+    assert(m68k_read_32(&cpu, sp + 10) == 0x301);
+    assert(m68k_read_16(&cpu, sp + 16) == 42);
+
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x500);
+    assert(cpu.a_regs[7].l == sp - 8);
+    assert(m68k_read_16(&cpu, sp + 6) == 0x800C);
+}
+
+void test_regression_68010_loop_mode(void) {
+    M68kCpu cpu;
+    u8 memory[4096] = {0};
+    m68k_init(&cpu, memory, sizeof(memory));
+    m68k_set_model(&cpu, M68K_MODEL_68010);
+    m68k_write_32(&cpu, 0, 0x800);
+    m68k_write_32(&cpu, 4, 0x100);
+    m68k_write_16(&cpu, 0x100, 0x32D8); /* MOVE.W (A0)+,(A1)+ */
+    m68k_write_16(&cpu, 0x102, 0x51C8); /* DBRA D0,$100 */
+    m68k_write_16(&cpu, 0x104, 0xFFFC);
+    m68k_write_16(&cpu, 0x106, 0x4E71);
+    m68k_write_32(&cpu, (24 + 1) * 4, 0x400);
+    m68k_write_16(&cpu, 0x200, 0x1234);
+    m68k_write_16(&cpu, 0x202, 0x5678);
+    m68k_reset(&cpu);
+    cpu.a_regs[0].l = 0x200;
+    cpu.a_regs[1].l = 0x300;
+    cpu.d_regs[0].l = 1;
+    m68k_set_sr(&cpu, M68K_SR_S);
+
+    m68k_step(&cpu);
+    m68k_step(&cpu);
+    u8 blob[512];
+    size_t len = m68k_serialize(&cpu, blob, sizeof(blob));
+    assert(len != 0);
+    m68k_set_pc(&cpu, 0x106);
+    assert(m68k_deserialize(&cpu, blob, len));
+    m68k_write_16(&cpu, 0x100, 0x4E71);
+    m68k_write_16(&cpu, 0x102, 0x4E71);
+    int before_loop = m68k_cycles_run(&cpu);
+    m68k_step(&cpu);
+    m68k_set_irq(&cpu, 1);
+    m68k_step(&cpu);
+    assert(m68k_read_16(&cpu, 0x302) == 0x5678);
+    assert(cpu.d_regs[0].l == 0xFFFF);
+    assert(cpu.pc == 0x106);
+    assert(m68k_cycles_run(&cpu) - before_loop == 18);
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    assert(m68k_read_32(&cpu, cpu.a_regs[7].l + 2) == 0x106);
+}
+
 void test_regression_save_state_preserves_model(void) {
     M68kCpu cpu1;
     M68kCpu cpu2;

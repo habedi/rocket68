@@ -87,17 +87,74 @@ void m68k_exec_bcc(M68kCpu* cpu, u16 opcode) {
         cpu->cycles_remaining -= 10;
     } else {
         /* Bcc not taken */
-        cpu->cycles_remaining -= is_word ? 12 : 8;
+        int cycles = is_word ? 12 : 8;
+        cpu->cycles_remaining -= cycles - (cpu->model == M68K_MODEL_68010 ? 2 : 0);
+    }
+}
+
+static bool loop_memory_mode(unsigned mode) { return mode >= 2 && mode <= 4; }
+
+static bool can_loop(u16 opcode) {
+    unsigned src = (opcode >> 3) & 7;
+    unsigned dest = (opcode >> 6) & 7;
+    unsigned family = opcode >> 12;
+    unsigned size = (opcode >> 6) & 3;
+
+    /* Only the single-word memory forms in the 68010 loop-mode table qualify. */
+    switch (family) {
+        case 1:
+        case 2:
+        case 3:
+            if (!loop_memory_mode(dest)) return false;
+            if (src < 2) return dest != 4 && (family != 1 || src == 0);
+            return loop_memory_mode(src);
+        case 4:
+            if (!loop_memory_mode(src)) return false;
+            if ((opcode & 0xFFC0) == 0x4800) return true; /* NBCD */
+            if (size == 3) return false;
+            switch ((opcode >> 8) & 15) {
+                case 0:  /* NEGX */
+                case 2:  /* CLR */
+                case 4:  /* NEG */
+                case 6:  /* NOT */
+                case 10: /* TST */
+                    return true;
+                default:
+                    return false;
+            }
+        case 8: /* OR, SBCD */
+        case 9: /* SUB, SUBA, SUBX */
+        case 11: /* CMP, CMPA, EOR, CMPM */
+        case 12: /* AND, ABCD */
+        case 13: /* ADD, ADDA, ADDX */
+            if (loop_memory_mode(src)) {
+                return size != 3 || family == 9 || family == 11 || family == 13;
+            }
+            if (src != 1 || dest < 4 || size == 3) return false;
+            return family == 9 || family == 11 || family == 13 ||
+                   ((family == 8 || family == 12) && size == 0);
+        case 14:
+            return (opcode & 0x08C0) == 0x00C0 && loop_memory_mode(src);
+        default:
+            return false;
     }
 }
 
 void m68k_exec_dbcc(M68kCpu* cpu, u16 opcode) {
     int condition = (opcode >> 8) & 0xF;
     int reg = opcode & 0x7;
-    s16 displacement = (s16)m68k_fetch(cpu);
+    bool is_68010 = cpu->model == M68K_MODEL_68010;
+    bool looping = is_68010 && cpu->loop_active;
+    s16 displacement = -4;
+    if (looping) {
+        cpu->pc += 2;
+    } else {
+        displacement = (s16)m68k_fetch(cpu);
+    }
 
     if (m68k_check_condition(cpu, condition)) {
-        cpu->cycles_remaining -= 12;  // Condition True
+        cpu->loop_active = false;
+        cpu->cycles_remaining -= is_68010 ? (looping ? 12 : 10) : 12;
         return;
     }
 
@@ -119,11 +176,28 @@ void m68k_exec_dbcc(M68kCpu* cpu, u16 opcode) {
             return;
         }
         cpu->d_regs[reg].l = (cpu->d_regs[reg].l & 0xFFFF0000) | val;
-        cpu->cycles_remaining -= 10;  // Loop branched
-        m68k_set_pc(cpu, target);
+        cpu->cycles_remaining -= looping ? 6 : 10;
+        if (looping) {
+            cpu->pc = target;
+            if (cpu->pc_changed_cb) cpu->pc_changed_cb(cpu, target);
+        } else {
+            m68k_set_pc(cpu, target);
+            if (is_68010 && displacement == -4 && !(cpu->sr & 0x8000) && cpu->pc == target) {
+                u16 body = m68k_fetch(cpu);
+                bool eligible = can_loop(body);
+                if (eligible) m68k_fetch(cpu);
+                cpu->pc = target;
+                cpu->loop_pc = target;
+                cpu->loop_body = body;
+                cpu->loop_dbcc = opcode;
+                cpu->loop_prefetched = true;
+                cpu->loop_active = eligible;
+            }
+        }
     } else {
         cpu->d_regs[reg].l = (cpu->d_regs[reg].l & 0xFFFF0000) | val;
-        cpu->cycles_remaining -= 14;  // Loop expired
+        cpu->loop_active = false;
+        cpu->cycles_remaining -= is_68010 ? (looping ? 10 : 16) : 14;
     }
 }
 
@@ -197,20 +271,30 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
         return;
     }
 
-    /* The 68010 validates the frame format word before committing; a
-     * nonzero format nibble raises a format error with the frame kept
-     * intact. */
+    /* Validate the 68010 frame before committing any register changes. */
     if (cpu->model >= M68K_MODEL_68010) {
         u32 sp = cpu->a_regs[7].l;
-        u16 fmt = m68k_read_16(cpu, sp + 6);
-        if ((fmt & 0xF000) != 0) {
+        u16 fmt = m68k_read_16(cpu, sp + 6) >> 12;
+        unsigned frame_size = 8;
+        if (fmt == 8) {
+            u16 ssw = m68k_read_16(cpu, sp + 8);
+            u16 internal = m68k_read_16(cpu, sp + M68K_FORMAT8_INTERNAL);
+            if (internal == M68K_FORMAT8_RESTART_OPCODE && !(ssw & 0x8000)) {
+                frame_size = M68K_FORMAT8_SIZE;
+                for (unsigned offset = M68K_FORMAT8_INTERNAL + 2; offset < frame_size; offset += 2) {
+                    m68k_read_16(cpu, sp + offset);
+                }
+            }
+        }
+        if (fmt != 0 && frame_size == 8) {
             cpu->pc -= 2;
             m68k_exception(cpu, 14);
             return;
         }
         u16 new_sr = m68k_read_16(cpu, sp);
         u32 new_pc = m68k_read_32(cpu, sp + 2);
-        cpu->a_regs[7].l = sp + 8;
+        cpu->a_regs[7].l = sp + frame_size;
+        if (frame_size == M68K_FORMAT8_SIZE) cpu->cycles_remaining -= 88;
         m68k_set_sr(cpu, new_sr);
         m68k_set_pc(cpu, new_pc);
         return;
@@ -325,10 +409,10 @@ void m68k_exec_movec(M68kCpu* cpu, u16 opcode) {
     if (to_ctrl) {
         switch (ctrl_reg) {
             case 0x000:
-                cpu->sfc = *gpr;
+                cpu->sfc = *gpr & 7;
                 break;
             case 0x001:
-                cpu->dfc = *gpr;
+                cpu->dfc = *gpr & 7;
                 break;
             case 0x800:
                 cpu->usp = *gpr;
@@ -340,10 +424,10 @@ void m68k_exec_movec(M68kCpu* cpu, u16 opcode) {
     } else {
         switch (ctrl_reg) {
             case 0x000:
-                *gpr = cpu->sfc;
+                *gpr = cpu->sfc & 7;
                 break;
             case 0x001:
-                *gpr = cpu->dfc;
+                *gpr = cpu->dfc & 7;
                 break;
             case 0x800:
                 *gpr = cpu->usp;
@@ -365,6 +449,6 @@ void m68k_exec_rtd(M68kCpu* cpu, u16 opcode) {
 
 void m68k_exec_bkpt(M68kCpu* cpu, u16 opcode) {
     (void)opcode;
-
+    if (cpu->fc_cb) cpu->fc_cb(cpu, M68K_FC_CPU_SPACE);
     m68k_exception(cpu, 4);
 }

@@ -72,6 +72,8 @@ typedef int (*M68kIntAckCallback)(M68kCpu* cpu, int level);
 #define M68K_FC_SUPV_PROG 6
 /** @brief Function code for interrupt acknowledge cycle. */
 #define M68K_FC_INT_ACK 7
+/** @brief CPU space function code used by 68010 breakpoint acknowledge. */
+#define M68K_FC_CPU_SPACE 7
 
 /** @brief Function code callback emitted for each bus/program access context. */
 typedef void (*M68kFcCallback)(M68kCpu* cpu, unsigned int new_fc);
@@ -168,6 +170,7 @@ typedef struct M68kCpu {
     u32 fault_address;          /**< Fault address latched for exception frames. */
     u32 fault_pc;               /**< PC value pushed in group-0 frames when valid. */
     u16 fault_ir;               /**< Fault IR latched for exception frames. */
+    u16 fault_output;           /**< 68010 data output buffer for a failed write. */
     u16 fault_ssw;              /**< Fault status word for exception frames. */
     bool fault_program_access;  /**< Fault access type marker. */
     bool fault_valid;           /**< Fault information validity flag. */
@@ -183,6 +186,12 @@ typedef struct M68kCpu {
     u32 vbr;         /**< Vector base register (model extension path). */
     u32 sfc;         /**< Source function code register (model extension path). */
     u32 dfc;         /**< Destination function code register (model extension path). */
+    bool moves_access; /**< MOVES operand access uses SFC or DFC. */
+    u32 loop_pc;       /**< Address of the 68010 loop body. */
+    u16 loop_body;     /**< Prefetched 68010 loop body. */
+    u16 loop_dbcc;     /**< DBcc opcode held in the 68010 loop. */
+    bool loop_active;  /**< The 68010 is executing from its loop buffer. */
+    bool loop_prefetched; /**< The branch target has already been fetched. */
 
     int target_cycles;    /**< Timeslice target cycles accumulator. */
     int cycles_remaining; /**< Remaining cycles in current timeslice. */
@@ -430,7 +439,8 @@ void m68k_set_int_ack_callback(M68kCpu* cpu, M68kIntAckCallback callback);
  * @param cpu CPU context.
  * @param callback Callback function pointer or NULL.
  *
- * The callback is invoked before memory/program accesses with the active function code.
+ * MOVES uses SFC for operand reads and DFC for operand writes on the 68010.
+ * A 68010 breakpoint acknowledge reports M68K_FC_CPU_SPACE.
  */
 void m68k_set_fc_callback(M68kCpu* cpu, M68kFcCallback callback);
 

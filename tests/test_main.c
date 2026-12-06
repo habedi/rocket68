@@ -141,6 +141,9 @@ int main(void) {
     test_regression_illegal_ea_modes_trap();
     test_regression_target_bus_error_on_control_flow();
     test_regression_group0_fault_suppresses_trace();
+    test_regression_68010_bus_behavior();
+    test_regression_68010_format8();
+    test_regression_68010_loop_mode();
     test_regression_save_state_preserves_model();
     test_regression_loader_validates_hex_and_count();
 

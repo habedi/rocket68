@@ -56,8 +56,10 @@ This document outlines the implemented features and the future goals for the pro
 ### Compatibility and Advanced CPU Features
 
 - [x] Partial post-68000 opcode coverage (`MOVEC`, `MOVES`, `RTD`, and `BKPT`)
-- [ ] Instruction support for 68010, 68020, 68030, and 68040 CPUs
-- [ ] CPU model selection API and per-model behavior gates (`68000`/`68010`/`68020`/`68030`/`68040`)
+- [x] 68000 and 68010 model selection API and per-model behavior gates
+- [x] 68010 DBcc loop execution, format 8 exception frames, and opcode-fetch retry
+- [ ] 68010 operand fault restart, software-completed bus cycles, and cycle-accurate timing
+- [ ] Instruction support and model profiles for 68020, 68030, and 68040 CPUs
 - [ ] Full 68010+ exception vector base handling (`VBR` applied to exception/interrupt vector fetch)
 - [ ] 68010+ stack model completeness (ISP/MSP where applicable and model-specific exception stack frames)
 - [ ] 68020+ integer/control opcode coverage (bitfield family, `CAS/CAS2`, `CHK2/CMP2`, `CALLM/RTM`, `PACK/UNPK`, etc.)

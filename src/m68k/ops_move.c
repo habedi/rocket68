@@ -405,9 +405,8 @@ void m68k_exec_move_sr(M68kCpu* cpu, u16 opcode) {
         if (ea.is_reg && !ea.is_addr) {
             cpu->d_regs[ea.reg_num].l = (cpu->d_regs[ea.reg_num].l & 0xFFFF0000) | cpu->sr;
         } else {
-            /* MOVE from SR reads the destination before writing it, so
-             * an odd destination faults as a read. */
-            (void)m68k_read_size(cpu, ea.address, SIZE_WORD);
+            /* On the 68000, an odd destination faults on the dummy read. */
+            if (cpu->model == M68K_MODEL_68000) (void)m68k_read_size(cpu, ea.address, SIZE_WORD);
             m68k_write_size(cpu, ea.address, cpu->sr, SIZE_WORD);
         }
         return;
@@ -424,7 +423,6 @@ void m68k_exec_move_sr(M68kCpu* cpu, u16 opcode) {
         if (ea.is_reg && !ea.is_addr) {
             cpu->d_regs[ea.reg_num].l = (cpu->d_regs[ea.reg_num].l & 0xFFFF0000) | ccr;
         } else {
-            (void)m68k_read_size(cpu, ea.address, SIZE_WORD);
             m68k_write_size(cpu, ea.address, ccr, SIZE_WORD);
         }
     }
@@ -533,6 +531,7 @@ void m68k_exec_moves(M68kCpu* cpu, u16 opcode) {
     int reg_num = (ext >> 12) & 0x7;
     bool to_ea = (ext >> 11) & 1;
 
+    cpu->moves_access = true;
     M68kEA ea =
         to_ea ? m68k_calc_ea_addr(cpu, mode, reg, size) : m68k_calc_ea(cpu, mode, reg, size);
 
@@ -552,4 +551,5 @@ void m68k_exec_moves(M68kCpu* cpu, u16 opcode) {
             cpu->d_regs[reg_num].l = (cpu->d_regs[reg_num].l & ~mask) | (val & mask);
         }
     }
+    cpu->moves_access = false;
 }

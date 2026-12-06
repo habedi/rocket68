@@ -6,8 +6,10 @@ This page lists current compatibility notes and scope limits based on the curren
 
 - `m68k_set_model` selects the CPU profile per instance; the default is `M68K_MODEL_68000`.
 - On the 68000 profile the later-family instructions (`MOVEC`, `MOVES`, `RTD`, and `BKPT`) raise illegal-instruction exceptions, matching real hardware.
-- On the 68010 profile those instructions execute, group 1 and 2 exception frames carry a format 0 format/vector word, RTE validates the format word and raises a format error (vector 14) on a nonzero format, MOVE from SR is privileged, and MOVE from CCR is available.
-- The 68010 profile is functional, not cycle accurate. Group 0 exceptions still push the 68000 frame, and loop mode is not modeled.
+- The 68010 profile enables `MOVEC`, `MOVES`, `RTD`, `BKPT`, and `MOVE from CCR`. It requires supervisor mode for `MOVE from SR`.
+- The 68010 uses format 0 for ordinary exceptions and a 58-byte format 8 frame for bus and address errors. `RTE` can retry an opcode fetch. It raises vector 14 for unsupported format 8 returns, including interrupted operand accesses and software-completed bus cycles.
+- Eligible one-word instructions can run in a DBcc loop without repeated instruction fetches. Loop state survives save and restore.
+- The 68010 still uses 68000 timing for many instructions. Loop timing and the internal words in format 8 frames are approximate.
 
 ## Address Space and Memory Model
 
@@ -17,7 +19,8 @@ This page lists current compatibility notes and scope limits based on the curren
 
 ## Callback Behavior Notes
 
-- `fc_callback` is emitted for memory reads/writes and instruction fetches.
+- `fc_callback` is emitted for memory reads, memory writes, and instruction fetches. On the 68010, `MOVES` uses SFC for its operand read and DFC for its operand write. Instruction and extension fetches retain the program function code.
+- On the 68010, `BKPT` emits `M68K_FC_CPU_SPACE` before taking the illegal-instruction exception.
 - The interrupt acknowledge path emits the FC callback with `M68K_FC_INT_ACK` before the vector is resolved, for vectored and autovectored responses alike.
 - `pc_changed_callback` is triggered when PC is changed through `m68k_set_pc`.
 - Direct PC writes (for example, in `m68k_reset` and `m68k_fetch`) do not call `pc_changed_callback`.
