@@ -58,7 +58,7 @@ This document outlines the implemented features and the future goals for the pro
 - [x] Partial post-68000 opcode coverage (`MOVEC`, `MOVES`, `RTD`, and `BKPT`)
 - [x] 68000 and 68010 model selection API and per-model behavior gates
 - [x] 68010 DBcc loop execution, format 8 exception frames, and opcode-fetch retry
-- [x] 68010 restart and software completion of MOVE operand bus cycles outside loop mode
+- [x] 68010 restart and software completion of MOVE operand bus cycles, including in DBcc loop mode
 - [ ] Remaining 68010 operand restart and software-completed bus cycles, plus cycle-accurate timing
 - [ ] Instruction support and model profiles for 68020, 68030, and 68040 CPUs
 - [ ] Full 68010+ exception vector base handling (`VBR` applied to exception/interrupt vector fetch)

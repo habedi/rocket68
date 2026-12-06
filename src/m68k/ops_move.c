@@ -139,8 +139,7 @@ static void move_to_destination(M68kCpu* cpu, u16 opcode, M68kSize size, u32 val
         }
 
         bool split_long = size == SIZE_LONG && (dest_mode == 4 || !cpu->write32_cb);
-        bool restartable_write = cpu->model == M68K_MODEL_68010 && !cpu->loop_active &&
-                                 (size != SIZE_LONG || split_long);
+        bool restartable_write = cpu->model == M68K_MODEL_68010 && (size != SIZE_LONG || split_long);
         if (restartable_write) {
             cpu->fault_restart = M68K_FORMAT8_MOVE_WRITE;
             if (commit_after_write) {
@@ -239,7 +238,7 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
     }
 
     bool memory_source = src_mode >= 2 && (src_mode != 7 || src_reg < 4);
-    if (cpu->model == M68K_MODEL_68010 && memory_source && !cpu->loop_active &&
+    if (cpu->model == M68K_MODEL_68010 && memory_source &&
         (size != SIZE_LONG || !cpu->read32_cb)) {
         /* Retain the resolved address and defer postincrement until both words are read. */
         M68kEA source = m68k_calc_ea_addr(cpu, src_mode == 3 ? 2 : src_mode, src_reg, size);

@@ -170,7 +170,7 @@ void m68k_exec_dbcc(M68kCpu* cpu, u16 opcode) {
             m68k_raise_odd_target_fault(cpu, target, cpu->pc);
             return;
         }
-        if (m68k_is_unmapped_target(cpu, target)) {
+        if (!looping && m68k_is_unmapped_target(cpu, target)) {
             cpu->cycles_remaining -= 10;
             m68k_raise_bus_target_fault(cpu, target, cpu->pc);
             return;
@@ -285,11 +285,17 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
         u16 next_word = 0;
         u16 move_flags = 0;
         u16 move_opcode = 0;
+        u32 loop_pc = 0;
+        u16 loop_body = 0;
+        u16 loop_dbcc = 0;
+        bool saved_loop = false;
         bool move_read = false;
         bool move_write = false;
         if (fmt == 8) {
             ssw = m68k_read_16(cpu, sp + 8);
             restart = m68k_read_16(cpu, sp + M68K_FORMAT8_INTERNAL);
+            saved_loop = (restart & M68K_FORMAT8_LOOP) != 0;
+            restart &= ~M68K_FORMAT8_LOOP;
             u16 move_tag = restart & ~(M68K_FORMAT8_MOVE_LONG | M68K_FORMAT8_MOVE_NEXT);
             move_write = move_tag == M68K_FORMAT8_MOVE_WRITE ||
                          (move_tag & ~7u) == (M68K_FORMAT8_MOVE_WRITE | M68K_FORMAT8_WRITEBACK);
@@ -310,7 +316,8 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
                             (dest_mode != 7 || dest_reg <= 1) && (dest_mode != 1 || size_bits != 1);
             }
             if (move_read || move_write ||
-                (restart == M68K_FORMAT8_RESTART_OPCODE && !(ssw & M68K_FORMAT8_SSW_RR))) {
+                (!saved_loop && restart == M68K_FORMAT8_RESTART_OPCODE &&
+                 !(ssw & M68K_FORMAT8_SSW_RR))) {
                 frame_size = M68K_FORMAT8_SIZE;
                 if (move_read || move_write) {
                     address = m68k_read_32(cpu, sp + 10);
@@ -322,13 +329,21 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
                 next_address = (u32)m68k_read_16(cpu, sp + M68K_FORMAT8_NEXT_ADDRESS) << 16;
                 next_address |= m68k_read_16(cpu, sp + M68K_FORMAT8_NEXT_ADDRESS + 2);
                 next_word = m68k_read_16(cpu, sp + M68K_FORMAT8_NEXT_WORD);
-                for (unsigned offset = M68K_FORMAT8_MOVE_OPCODE + (move_read ? 2 : 0);
-                     offset < frame_size; offset += 2) {
+                if (!move_read) m68k_read_16(cpu, sp + M68K_FORMAT8_MOVE_OPCODE);
+                loop_pc = (u32)m68k_read_16(cpu, sp + M68K_FORMAT8_LOOP_PC) << 16;
+                loop_pc |= m68k_read_16(cpu, sp + M68K_FORMAT8_LOOP_PC + 2);
+                loop_body = m68k_read_16(cpu, sp + M68K_FORMAT8_LOOP_BODY);
+                loop_dbcc = m68k_read_16(cpu, sp + M68K_FORMAT8_LOOP_DBCC);
+                for (unsigned offset = M68K_FORMAT8_LOOP_DBCC + 2; offset < frame_size; offset += 2) {
                     m68k_read_16(cpu, sp + offset);
                 }
             }
         }
-        if (fmt != 0 && frame_size == 8) {
+        bool invalid_loop = saved_loop && ((loop_pc & 1) || (loop_dbcc & 0xF0F8) != 0x50C8 ||
+                                            loop_body < 0x1000 || loop_body >= 0x4000 ||
+                                            !can_loop(loop_body) ||
+                                            (move_read && loop_body != move_opcode));
+        if ((fmt != 0 && frame_size == 8) || invalid_loop) {
             cpu->pc -= 2;
             m68k_exception(cpu, 14);
             return;
@@ -340,6 +355,14 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
         if (move_read || move_write) {
             // A second fault must stack the suspended MOVE, with the RTE frame already popped.
             cpu->pc = new_pc;
+            if (saved_loop && new_pc == loop_pc + 2 && !(new_sr & 0x8000)) {
+                cpu->loop_pc = loop_pc;
+                cpu->loop_body = loop_body;
+                cpu->loop_dbcc = loop_dbcc;
+                cpu->loop_active = true;
+                cpu->loop_prefetched = false;
+                cpu->ir = loop_body;
+            }
             cpu->fault_restart = restart;
             cpu->fault_writeback = writeback;
             cpu->fault_next_address = next_address;
@@ -358,7 +381,11 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
         if (frame_size == M68K_FORMAT8_SIZE) {
             cpu->cycles_remaining -= (ssw & M68K_FORMAT8_SSW_RR) ? 86 : 88;
         }
-        m68k_set_pc(cpu, new_pc);
+        if (cpu->loop_active) {
+            if (cpu->pc_changed_cb) cpu->pc_changed_cb(cpu, new_pc);
+        } else {
+            m68k_set_pc(cpu, new_pc);
+        }
         return;
     }
 

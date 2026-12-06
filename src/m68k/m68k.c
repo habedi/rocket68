@@ -911,11 +911,19 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         const u16 next_word = (has_next || (move_read && move_long)) ? cpu->fault_next_word : 0;
         const u16 move_flags = (move_long && !move_read) ? cpu->fault_move_flags : 0;
         const u16 move_opcode = move_read ? cpu->fault_move_opcode : 0;
+        const bool save_loop = restart != 0 && cpu->loop_active;
+        const u32 loop_pc = save_loop ? cpu->loop_pc : 0;
+        const u16 loop_body = save_loop ? cpu->loop_body : 0;
+        const u16 loop_dbcc = save_loop ? cpu->loop_dbcc : 0;
 
         // shortcut: only opcode fetches and MOVE operand cycles have resumable state.
-        for (int offset = M68K_FORMAT8_MOVE_OPCODE + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
+        for (int offset = M68K_FORMAT8_LOOP_DBCC + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
             m68k_push_16(cpu, 0);
         }
+        m68k_push_16(cpu, loop_dbcc);
+        m68k_push_16(cpu, loop_body);
+        m68k_push_16(cpu, (u16)loop_pc);
+        m68k_push_16(cpu, (u16)(loop_pc >> 16));
         m68k_push_16(cpu, move_opcode);
         m68k_push_16(cpu, next_word);
         m68k_push_16(cpu, (u16)next_address);
@@ -923,7 +931,8 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         m68k_push_16(cpu, move_flags);
         m68k_push_16(cpu, (u16)writeback);
         m68k_push_16(cpu, (u16)(writeback >> 16));
-        m68k_push_16(cpu, opcode_fetch ? M68K_FORMAT8_RESTART_OPCODE : restart);
+        m68k_push_16(cpu, opcode_fetch ? M68K_FORMAT8_RESTART_OPCODE
+                                      : restart | (save_loop ? M68K_FORMAT8_LOOP : 0));
         m68k_push_16(cpu, 0); /* Instruction input buffer. */
         cpu->a_regs[7].l -= 2;
         m68k_push_16(cpu, 0); /* Data input buffer. */
