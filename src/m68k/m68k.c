@@ -867,7 +867,8 @@ void m68k_exception(M68kCpu* cpu, int vector) {
     cpu->exception_depth++;
     const u16 restart = cpu->fault_restart;
     const bool movem = (restart & M68K_FORMAT8_MOVEM) != 0;
-    const u32 writeback = (movem || (restart & M68K_FORMAT8_WRITEBACK)) ? cpu->fault_writeback : 0;
+    const bool rte = (restart & M68K_FORMAT8_RTE) != 0;
+    const u32 writeback = (rte || movem || (restart & M68K_FORMAT8_WRITEBACK)) ? cpu->fault_writeback : 0;
     cpu->moves_access = false;
     cpu->fault_restart = 0;
     if (cpu->model == M68K_MODEL_68010) cpu->operand_program_space = false;
@@ -892,8 +893,8 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         const bool move_read = (restart & M68K_FORMAT8_MOVE_READ) != 0;
         const bool move_long = (restart & M68K_FORMAT8_MOVE_LONG) != 0;
         const bool has_next = (restart & M68K_FORMAT8_MOVE_NEXT) != 0;
-        const u32 next_address = has_next ? cpu->fault_next_address : 0;
-        const u16 next_word = (movem || has_next || (move_read && move_long)) ? cpu->fault_next_word : 0;
+        const u32 next_address = (rte || has_next) ? cpu->fault_next_address : 0;
+        const u16 next_word = (rte || movem || has_next || (move_read && move_long)) ? cpu->fault_next_word : 0;
         const u16 move_flags = (move_long && !move_read) ? cpu->fault_move_flags : 0;
         const bool tas = m68k_tas_restart(restart);
         const u16 transfer_opcode = (move_read || movem || tas) ? cpu->fault_transfer_opcode : 0;
@@ -904,7 +905,7 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         const u16 loop_body = save_loop ? cpu->loop_body : 0;
         const u16 loop_dbcc = save_loop ? cpu->loop_dbcc : 0;
 
-        // shortcut: only opcode fetches and MOVE, MOVEM, and TAS operand cycles can resume.
+        // shortcut: restart coverage is limited to opcode fetch, MOVE, MOVEM, TAS, and early RTE reads.
         for (int offset = M68K_FORMAT8_MOVEM_MASK + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
             m68k_push_16(cpu, 0);
         }

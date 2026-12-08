@@ -269,6 +269,45 @@ static u32 rte_read_long(M68kCpu* cpu, u32 address) {
     return (high << 16) | m68k_read_16(cpu, address + 2);
 }
 
+enum {
+    RTE_SR, RTE_PC_HIGH, RTE_PC_LOW, RTE_FORMAT, RTE_INTERNAL, RTE_PROBE
+};
+
+static void rte_read_header(M68kCpu* cpu, u32 sp, u16 header[RTE_PROBE], u16 retry,
+                            u32 fault_address, bool completed, u16 supplied_word) {
+    static const u8 offsets[] = {0, 2, 4, 6, M68K_FORMAT8_INTERNAL, M68K_FORMAT8_SIZE - 2};
+    const unsigned first = retry & M68K_FORMAT8_RTE_STAGE;
+    for (unsigned stage = first; stage <= RTE_PROBE; stage++) {
+        if (stage == RTE_INTERNAL && header[RTE_FORMAT] >> 12 != 8) break;
+        if (stage == RTE_PROBE && (header[RTE_INTERNAL] & M68K_FORMAT8_VERSION_MASK)) break;
+
+        bool retry_cycle = retry && stage == first;
+        u32 address = retry_cycle ? fault_address : sp + offsets[stage];
+        bool aggregate = stage == RTE_PC_HIGH &&
+                         (retry_cycle ? (retry & M68K_FORMAT8_RTE_AGGREGATE) != 0 : cpu->read32_cb != NULL);
+        if (retry_cycle && completed) {
+            if (stage < RTE_PROBE) header[stage] = supplied_word;
+            continue;
+        }
+
+        // The format 8 frame carries the words already read by the suspended RTE.
+        cpu->fault_writeback = ((u32)header[RTE_SR] << 16) | header[RTE_FORMAT];
+        cpu->fault_next_address = ((u32)header[RTE_PC_HIGH] << 16) | header[RTE_PC_LOW];
+        cpu->fault_next_word = header[RTE_INTERNAL];
+        cpu->fault_restart = (u16)(M68K_FORMAT8_RTE | stage | (aggregate ? M68K_FORMAT8_RTE_AGGREGATE : 0));
+        if (aggregate) {
+            u32 pc = m68k_read_32(cpu, address);
+            header[RTE_PC_HIGH] = (u16)(pc >> 16);
+            header[RTE_PC_LOW] = (u16)pc;
+            stage++;
+        } else {
+            u16 word = m68k_read_16(cpu, address);
+            if (stage < RTE_PROBE) header[stage] = word;
+        }
+        cpu->fault_restart = 0;
+    }
+}
+
 void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
     (void)opcode;
     if (!(cpu->sr & M68K_SR_S)) {
@@ -279,10 +318,16 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
 
     /* Validate the 68010 frame before committing any register changes. */
     if (cpu->model >= M68K_MODEL_68010) {
-        u32 sp = cpu->a_regs[7].l;
-        u16 new_sr = m68k_read_16(cpu, sp);
-        u32 new_pc = rte_read_long(cpu, sp + 2);
-        u16 fmt = m68k_read_16(cpu, sp + 6) >> 12;
+        u16 header[RTE_PROBE] = {0};
+        u16 retry = 0, supplied_word = 0;
+        u32 sp, fault_address = 0;
+        bool completed = false;
+    read_frame:
+        sp = cpu->a_regs[7].l;
+        rte_read_header(cpu, sp, header, retry, fault_address, completed, supplied_word);
+        u16 new_sr = header[RTE_SR];
+        u32 new_pc = ((u32)header[RTE_PC_HIGH] << 16) | header[RTE_PC_LOW];
+        u16 fmt = header[RTE_FORMAT] >> 12;
         unsigned frame_size = 8;
         u16 ssw = 0;
         u16 restart = 0;
@@ -302,10 +347,10 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
         bool saved_loop = false;
         bool move_read = false;
         bool move_write = false;
+        bool rte = false;
         if (fmt == 8) {
-            restart = m68k_read_16(cpu, sp + M68K_FORMAT8_INTERNAL);
+            restart = header[RTE_INTERNAL];
             if (restart & M68K_FORMAT8_VERSION_MASK) goto format_error;
-            m68k_read_16(cpu, sp + M68K_FORMAT8_SIZE - 2);
 
             /* After the probe, a frame read fault takes the double bus-fault path. */
             cpu->in_bus_error = true;
@@ -323,6 +368,12 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
             restart &= ~M68K_FORMAT8_LOOP;
             movem = !saved_loop && (restart & ~M68K_FORMAT8_MOVEM_SECOND) == M68K_FORMAT8_MOVEM;
             tas = !saved_loop && m68k_tas_restart(restart);
+            const unsigned stage = restart & M68K_FORMAT8_RTE_STAGE;
+            const bool aggregate = (restart & M68K_FORMAT8_RTE_AGGREGATE) != 0;
+            rte = !saved_loop && (restart & ~(M68K_FORMAT8_RTE_STAGE | M68K_FORMAT8_RTE_AGGREGATE)) ==
+                                 M68K_FORMAT8_RTE &&
+                  stage <= RTE_PROBE && (new_sr & M68K_SR_S) && (ssw & 0x3880) == 0x1080 &&
+                  (!aggregate || (stage == RTE_PC_HIGH && !(ssw & M68K_FORMAT8_SSW_RR)));
             u16 move_tag = restart & ~(M68K_FORMAT8_MOVE_LONG | M68K_FORMAT8_MOVE_NEXT);
             move_write = move_tag == M68K_FORMAT8_MOVE_WRITE ||
                          (move_tag & ~7u) == (M68K_FORMAT8_MOVE_WRITE | M68K_FORMAT8_WRITEBACK);
@@ -354,11 +405,11 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
                       (!(restart & M68K_FORMAT8_WRITEBACK) || (ea >> 3) == 3) &&
                       (ssw & cycle) == cycle;
             }
-            if (move_read || move_write || movem || tas ||
+            if (move_read || move_write || movem || tas || rte ||
                 (!saved_loop && restart == M68K_FORMAT8_RESTART_OPCODE &&
                  !(ssw & M68K_FORMAT8_SSW_RR))) {
                 frame_size = M68K_FORMAT8_SIZE;
-                bool load = move_read || (movem && (transfer_opcode & 0x0400));
+                bool load = rte || move_read || (movem && (transfer_opcode & 0x0400));
                 transfer_word = words[(load ? M68K_FORMAT8_DATA_INPUT : 16) / 2];
                 writeback = ((u32)words[M68K_FORMAT8_WRITEBACK_VALUE / 2] << 16) |
                             words[M68K_FORMAT8_WRITEBACK_VALUE / 2 + 1];
@@ -379,6 +430,20 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
         if ((fmt != 0 && frame_size == 8) || invalid_loop) goto format_error;
         cpu->a_regs[7].l = sp + frame_size;
         m68k_set_sr(cpu, new_sr);
+        if (rte) {
+            cpu->pc = new_pc;
+            retry = restart;
+            fault_address = address;
+            completed = (ssw & M68K_FORMAT8_SSW_RR) != 0;
+            supplied_word = transfer_word;
+            header[RTE_SR] = (u16)(writeback >> 16);
+            header[RTE_FORMAT] = (u16)writeback;
+            header[RTE_PC_HIGH] = (u16)(next_address >> 16);
+            header[RTE_PC_LOW] = (u16)next_address;
+            header[RTE_INTERNAL] = next_word;
+            cpu->cycles_remaining -= completed ? 86 : 88;
+            goto read_frame;
+        }
         if (move_read || move_write || movem || tas) {
             // A second fault must stack the suspended instruction after the RTE frame is popped.
             cpu->pc = new_pc;

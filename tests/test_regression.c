@@ -1832,13 +1832,22 @@ static u16 regression_68010_rte_read(M68kCpu* cpu, u32 address) {
     return regression_flat_read16_cb(cpu, address);
 }
 
+static u32 regression_68010_rte_read_long(M68kCpu* cpu, u32 address) {
+    u32 high = regression_68010_rte_read(cpu, address);
+    if (address == 0x802) {
+        cpu->memory[0x602]++;
+        if (cpu->memory[0x601] == 2) return 0;
+    }
+    return (high << 16) | regression_68010_rte_read(cpu, address + 2);
+}
+
 void test_regression_68010_rte_frame_reads(void) {
-    const u8 fault_offsets[] = {0xFF, 2, 26, 56, 8, 12, 54, 56, 56};
+    const u8 fault_offsets[] = {0xFF, 2, 26, 56, 8, 12, 54, 56, 56, 0, 4, 6, 2};
     const u8 expected_reads[] = {
         0, 2, 4, 6, 26, 56, 8, 10, 12, 16, 20, 24,
         28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54,
     };
-    const u8 expected_count[] = {26, 2, 5, 6, 7, 9, 26, 5, 4};
+    const u8 expected_count[] = {26, 2, 5, 6, 7, 9, 26, 5, 4, 1, 3, 4, 2};
     for (unsigned i = 0; i < sizeof(fault_offsets); i++) {
         M68kCpu cpu;
         u8 memory[4096] = {0}, original_frame[58];
@@ -1849,6 +1858,7 @@ void test_regression_68010_rte_frame_reads(void) {
         m68k_write_32(&cpu, 8, 0x400);
         m68k_write_32(&cpu, 14 * 4, 0x500);
         m68k_write_16(&cpu, 0x100, 0x4E73); /* RTE */
+        m68k_write_16(&cpu, 0x400, 0x4E73); /* Bus-error handler. */
         m68k_write_16(&cpu, 0x800, M68K_SR_Z);
         m68k_write_32(&cpu, 0x802, 0x200);
         m68k_write_16(&cpu, 0x806, i == 8 ? 0 : 0x8008);
@@ -1858,6 +1868,7 @@ void test_regression_68010_rte_frame_reads(void) {
         cpu.usp = 0x900;
         memory[0x601] = fault_offsets[i];
         m68k_set_read16_callback(&cpu, regression_68010_rte_read);
+        if (i == 12) m68k_set_read32_callback(&cpu, regression_68010_rte_read_long);
 
         m68k_step(&cpu);
         assert(memory[0x600] == expected_count[i]);
@@ -1866,10 +1877,31 @@ void test_regression_68010_rte_frame_reads(void) {
         if (i == 0 || i == 8) {
             assert(cpu.pc == 0x200 && cpu.sr == M68K_SR_Z && cpu.a_regs[7].l == 0x900);
             assert(cpu.ssp == (i == 0 ? 0x83A : 0x808) && !cpu.halted);
-        } else if (i <= 3) {
+        } else if (i <= 3 || i >= 9) {
             assert(cpu.pc == 0x400 && cpu.exception_thrown == 2 && cpu.a_regs[7].l == 0x800 - 58);
             assert(m68k_read_32(&cpu, cpu.a_regs[7].l + 10) == 0x800u + fault_offsets[i]);
             assert(cpu.sr == 0x2700 && !cpu.halted);
+
+            u32 fault_sp = cpu.a_regs[7].l;
+            unsigned done = expected_count[i];
+            if (fault_offsets[i] != 0) m68k_write_16(&cpu, 0x800, M68K_SR_N);
+            if (i == 2) {
+                m68k_write_16(&cpu, fault_sp + 20, 1);
+                m68k_write_16(&cpu, fault_sp + 8, m68k_read_16(&cpu, fault_sp + 8) | 0x8000);
+            } else if (i == 3) {
+                m68k_step(&cpu); /* The probe faults a second time. */
+                assert(!cpu.halted && cpu.pc == 0x400 && cpu.a_regs[7].l == fault_sp);
+                assert(memory[0x600] == done + 1 && memory[0x610 + done++] == 56);
+            }
+            if (i != 2) memory[0x601] = 0xFF;
+            m68k_step(&cpu);
+            unsigned first_replayed = expected_count[i] - (i != 2);
+            unsigned remaining = sizeof(expected_reads) - first_replayed;
+            assert(memory[0x600] == done + remaining);
+            assert(memcmp(memory + 0x610 + done, expected_reads + first_replayed, remaining) == 0);
+            assert(cpu.pc == 0x200 && cpu.sr == M68K_SR_Z && cpu.a_regs[7].l == 0x900);
+            assert(cpu.ssp == 0x83A && !cpu.halted);
+            assert(memory[0x602] == (i == 12 ? 2 : 0));
         } else if (i == 7) {
             assert(cpu.pc == 0x500 && cpu.exception_thrown == 14 && cpu.a_regs[7].l == 0x7F8);
             assert(cpu.sr == 0x2700 && !cpu.halted);
