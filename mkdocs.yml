@@ -46,6 +46,7 @@ nav:
   - Examples: examples.md
   - API Reference: api-reference.md
   - Compatibility Notes: compatibility.md
+  - Demo Computer: demo-computer.md
 
 markdown_extensions:
   - pymdownx.highlight:

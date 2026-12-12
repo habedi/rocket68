@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Rocket 68 Computer (R68-1) | WebAssembly Demo</title>
+  <link rel="icon" type="image/svg+xml" href="./logo.svg">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="./logo.svg" alt="Rocket 68 logo" class="brand-logo" width="32" height="32">
+      <div>
+        <h1>Rocket 68 Computer</h1>
+        <p class="subtitle">R68-1 Motorola 68000 / 68010 WebAssembly Microcomputer</p>
+      </div>
+    </div>
+
+    <div class="controls-bar" role="toolbar" aria-label="Emulator controls">
+      <div class="control-group">
+        <label for="rom-select">ROM</label>
+        <select id="rom-select" aria-label="Select built-in ROM"></select>
+      </div>
+
+      <div class="control-group">
+        <label for="model-select">CPU</label>
+        <select id="model-select" aria-label="Select CPU model">
+          <option value="68000">MC68000</option>
+          <option value="68010">MC68010</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label for="clock-select">Clock</label>
+        <select id="clock-select" aria-label="Select clock speed">
+          <option value="1">1 MHz</option>
+          <option value="4">4 MHz</option>
+          <option value="8" selected>8 MHz</option>
+          <option value="16">16 MHz</option>
+          <option value="32">32 MHz</option>
+        </select>
+      </div>
+
+      <div class="button-group">
+        <button type="button" id="btn-run" class="btn btn-primary">Pause</button>
+        <button type="button" id="btn-step" class="btn">Step</button>
+        <button type="button" id="btn-reset" class="btn">Reset</button>
+        <button type="button" id="btn-upload" class="btn">Load .bin/.srec</button>
+        <button type="button" id="btn-hardware" class="btn">Hardware Map</button>
+      </div>
+
+      <nav class="nav-links" aria-label="Documentation links">
+        <a href="../">Docs</a>
+        <a href="../demo-computer/">Guide</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="machine-column" aria-label="Display and serial console">
+      <article class="panel display-panel">
+        <div class="panel-header">
+          <h2>Display (256 x 192)</h2>
+          <div class="telemetry">
+            <span id="status-pill" class="status-pill status-running">RUNNING</span>
+            <span id="fps-readout" class="metric">0 FPS</span>
+            <span id="mhz-readout" class="metric">0.00 MHz</span>
+          </div>
+        </div>
+
+        <div class="screen-frame">
+          <canvas id="screen" width="256" height="192" tabindex="0" aria-label="Rocket 68 256 by 192 pixel display"></canvas>
+        </div>
+
+        <div class="front-panel">
+          <div class="leds-row" aria-label="Front panel LEDs">
+            <span class="leds-label">SYS_LEDS</span>
+            <div id="leds-strip" class="leds-strip">
+              <span class="led" data-bit="7" title="LED 7">7</span>
+              <span class="led" data-bit="6" title="LED 6">6</span>
+              <span class="led" data-bit="5" title="LED 5">5</span>
+              <span class="led" data-bit="4" title="LED 4">4</span>
+              <span class="led" data-bit="3" title="LED 3">3</span>
+              <span class="led" data-bit="2" title="LED 2">2</span>
+              <span class="led" data-bit="1" title="LED 1">1</span>
+              <span class="led" data-bit="0" title="LED 0">0</span>
+            </div>
+            <span id="leds-hex" class="mono">0x00</span>
+          </div>
+
+          <p id="rom-hint" class="rom-hint">Loading ROM...</p>
+
+          <div class="keypad" aria-label="Virtual keypad">
+            <button type="button" class="pad-btn" data-key="up">Up</button>
+            <button type="button" class="pad-btn" data-key="down">Down</button>
+            <button type="button" class="pad-btn" data-key="left">Left</button>
+            <button type="button" class="pad-btn" data-key="right">Right</button>
+            <button type="button" class="pad-btn pad-action" data-key="a">A / Space</button>
+            <button type="button" class="pad-btn pad-action" data-key="b">B / Enter</button>
+          </div>
+        </div>
+      </article>
+
+      <article class="panel console-panel">
+        <div class="panel-header">
+          <h2>Serial Console (UART 0x0F0000)</h2>
+          <button type="button" id="btn-clear-term" class="btn btn-small">Clear</button>
+        </div>
+        <pre id="terminal-region" class="terminal" role="region" aria-label="Serial console output" tabindex="0"><code id="terminal-output"></code></pre>
+        <form id="uart-form" class="uart-form">
+          <label for="uart-input" class="visually-hidden">Serial input</label>
+          <input id="uart-input" type="text" placeholder="Type command (e.g. help, info, bench) and press Enter..." autocomplete="off">
+          <button type="submit" class="btn btn-primary">Send</button>
+        </form>
+      </article>
+    </section>
+
+    <aside class="inspector-column" aria-label="CPU and memory inspector">
+      <section class="panel inspector-card">
+        <div class="panel-header">
+          <h2>CPU Registers</h2>
+          <span id="cycles-readout" class="mono metric">0 cycles</span>
+        </div>
+        <div id="flags-strip" class="flags-strip" aria-label="Status register flags"></div>
+        <div id="regs-grid" class="regs-grid"></div>
+      </section>
+
+      <section class="panel inspector-card">
+        <div class="panel-header">
+          <h2>Disassembly</h2>
+          <span id="pc-badge" class="mono metric">PC 0x00000000</span>
+        </div>
+        <pre class="disasm-view" role="region" aria-label="Instruction disassembly" tabindex="0"><code id="disasm-output"></code></pre>
+      </section>
+
+      <section class="panel inspector-card">
+        <div class="panel-header">
+          <h2>Memory Viewer</h2>
+          <form id="mem-form" class="mem-form">
+            <label for="mem-addr" class="visually-hidden">Hex memory address</label>
+            <input id="mem-addr" type="text" value="0x000000" maxlength="10" aria-label="Memory address in hex">
+            <button type="submit" class="btn btn-small">Go</button>
+          </form>
+        </div>
+        <div class="mem-presets">
+          <button type="button" class="btn btn-small mem-jump" data-addr="0x000000">Vectors</button>
+          <button type="button" class="btn btn-small mem-jump" data-addr="0x03EF80">Stack</button>
+          <button type="button" class="btn btn-small mem-jump" data-addr="0x080000">VRAM</button>
+          <button type="button" class="btn btn-small mem-jump" data-addr="0x0F0000">MMIO</button>
+        </div>
+        <pre class="mem-view" role="region" aria-label="Hex memory dump" tabindex="0"><code id="mem-output"></code></pre>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    <p>Powered by Rocket 68 compiled to WebAssembly with Zig. All execution runs locally in your browser.</p>
+  </footer>
+
+  <dialog id="hardware-dialog" closedby="any" aria-labelledby="hw-dialog-title">
+    <div class="dialog-header">
+      <h2 id="hw-dialog-title">R68-1 Hardware Memory Map</h2>
+      <form method="dialog">
+        <button type="submit" class="btn btn-small">Close</button>
+      </form>
+    </div>
+    <div class="dialog-body">
+      <h3>Address Space</h3>
+      <table class="hw-table">
+        <thead>
+          <tr><th>Range</th><th>Size</th><th>Description</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>0x000000 - 0x03FFFF</code></td><td>256 KB</td><td>Main RAM (68k vectors at <code>0x000000</code>, stack at <code>0x03F000</code>)</td></tr>
+          <tr><td><code>0x080000 - 0x08BFFF</code></td><td>48 KB</td><td>256 x 192 indexed 8-bit VRAM</td></tr>
+          <tr><td><code>0x0F0000 - 0x0F04FF</code></td><td>1.25 KB</td><td>Memory-mapped I/O and 256-entry RGB palette</td></tr>
+        </tbody>
+      </table>
+
+      <h3>MMIO Registers</h3>
+      <table class="hw-table">
+        <thead>
+          <tr><th>Address</th><th>Access</th><th>Name</th><th>Function</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>0x0F0000</code></td><td>R/W .B</td><td>UART_DATA</td><td>Write TX byte; read pops RX FIFO</td></tr>
+          <tr><td><code>0x0F0002</code></td><td>R .B</td><td>UART_STATUS</td><td>Bit 0: RX ready, bit 1: TX ready</td></tr>
+          <tr><td><code>0x0F0004</code></td><td>R/W .B</td><td>UART_CTRL</td><td>Bit 0: RX Level 2 IRQ enable</td></tr>
+          <tr><td><code>0x0F0010</code></td><td>R .L</td><td>TICK_CYCLES</td><td>Low 32 bits of cycle counter</td></tr>
+          <tr><td><code>0x0F0014</code></td><td>R .L</td><td>FRAME_COUNT</td><td>60 Hz frame counter</td></tr>
+          <tr><td><code>0x0F0018</code></td><td>R/W .B</td><td>TIMER_CTRL</td><td>Bit 0: VBlank Level 4 IRQ enable</td></tr>
+          <tr><td><code>0x0F001A</code></td><td>R/W .B</td><td>TIMER_STATUS</td><td>Bit 0: VBlank pending (write clears)</td></tr>
+          <tr><td><code>0x0F0020</code></td><td>R .B</td><td>KEYS_STATE</td><td>Up, Down, Left, Right, A, B bits (0..5)</td></tr>
+          <tr><td><code>0x0F0022</code></td><td>R .B</td><td>LAST_KEY</td><td>ASCII of most recent key</td></tr>
+          <tr><td><code>0x0F0030</code></td><td>R/W .B</td><td>SYS_LEDS</td><td>8 virtual front-panel LEDs</td></tr>
+          <tr><td><code>0x0F0032</code></td><td>R .W</td><td>SYS_MODEL</td><td><code>0x6800</code> (68000) or <code>0x6810</code> (68010)</td></tr>
+          <tr><td><code>0x0F0034</code></td><td>R .L</td><td>SYS_RNG</td><td>Xorshift32 PRNG</td></tr>
+          <tr><td><code>0x0F0100</code></td><td>R/W .L</td><td>PALETTE[0..255]</td><td>256 entries, <code>0x00RRGGBB</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </dialog>
+
+  <dialog id="upload-dialog" closedby="any" aria-labelledby="upload-dialog-title">
+    <div class="dialog-header">
+      <h2 id="upload-dialog-title">Load Guest Binary or S-Record</h2>
+      <form method="dialog">
+        <button type="submit" class="btn btn-small">Close</button>
+      </form>
+    </div>
+    <form id="upload-form" class="dialog-body">
+      <p>Upload a Motorola 68000 / 68010 raw binary (<code>.bin</code>) or S-record (<code>.srec</code>, <code>.s19</code>, <code>.mot</code>).</p>
+      <div class="form-row">
+        <label for="file-input">Program file</label>
+        <input id="file-input" type="file" accept=".bin,.srec,.s19,.s28,.s37,.mot" required>
+      </div>
+      <div class="form-row">
+        <label for="bin-addr">Load address for <code>.bin</code> (hex)</label>
+        <input id="bin-addr" type="text" value="0x000000" maxlength="10">
+      </div>
+      <p class="form-note">Loading <code>.bin</code> at <code>0x000000</code> boots from the 68k vector table; loading at another address sets <code>PC</code> directly with <code>A7 = 0x03F000</code>.</p>
+      <div class="dialog-actions">
+        <button type="submit" class="btn btn-primary">Load and Reset</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

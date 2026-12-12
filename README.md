@@ -147,6 +147,7 @@ You can run the `make help` command to see the available targets and options inc
 
 The project documentation is available [here](https://habedi.github.io/rocket68/).
 The detailed API documentation (generated with Doxygen) is available [here](https://habedi.github.io/rocket68/doxygen/index.html).
+A web-based microcomputer demo powered by Rocket 68 is available [here](https://habedi.github.io/rocket68/demo/).
 
 ### Header Files
 

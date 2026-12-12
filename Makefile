@@ -222,10 +222,11 @@ lint: ## Run linter checks
 	fi
 
 .PHONY: docs
-docs: ## Generate project documentation (Doxygen and MkDocs)
+docs: ## Generate project documentation (Doxygen, MkDocs, and WASM demo)
 	@echo "Generating documentation..."
 	mkdocs build
 	doxygen Doxyfile
+	$(MAKE) --no-print-directory demo-site
 
 .PHONY: docs-serve
 docs-serve: docs ## Serve project docs (MkDocs) locally
@@ -302,6 +303,35 @@ zig-wasm: ZIG_OPTIMIZE = ReleaseFast
 zig-wasm: ## Build Rocket 68 (excluding loader/dissembler) as a WASM library using Zig build system
 	@echo "Building WASM library with zig build..."
 	$(ZIG) build wasm $(ZIG_BUILD_OPTS)
+
+.PHONY: zig-demo
+zig-demo: ZIG_OPTIMIZE = ReleaseFast
+zig-demo: ## Build the Rocket 68 Computer WASM module using Zig build system
+	@echo "Building WASM demo module with zig build..."
+	$(ZIG) build demo $(ZIG_BUILD_OPTS)
+
+.PHONY: demo-roms
+demo-roms: ## Assemble built-in demo ROMs into site/demo/roms
+	python3 demo/roms/build_roms.py --out-dir site/demo/roms
+
+.PHONY: demo-site
+demo-site: zig-demo demo-roms ## Stage the Rocket 68 Computer WASM demo into site/demo
+	mkdir -p site/demo
+	cp demo/web/index.html demo/web/style.css demo/web/app.js logo.svg site/demo/
+	cp zig-out/bin/rocket68_demo.wasm site/demo/rocket68_demo.wasm
+
+DEMO_PORT ?= 8085
+
+.PHONY: demo-serve
+demo-serve: demo-site ## Serve the WASM demo locally at http://127.0.0.1:$(DEMO_PORT)/demo/
+	@echo "Serving Rocket 68 Computer demo at http://127.0.0.1:$(DEMO_PORT)/demo/"
+	python3 -m http.server $(DEMO_PORT) --bind 127.0.0.1 --directory ./site
+
+.PHONY: test-demo
+test-demo: demo-site $(OBJ_FILES) | $(BIN_DIR) ## Run native C and Node.js WASM tests for the demo computer
+	$(CC) $(CFLAGS) -Idemo/src demo/tests/test_machine.c demo/src/machine.c $(OBJ_FILES) -o $(BIN_DIR)/test_demo_machine
+	./$(BIN_DIR)/test_demo_machine
+	node demo/tests/test_wasm.mjs
 
 .PHONY: zig-bench
 zig-bench: ZIG_OPTIMIZE = ReleaseFast
