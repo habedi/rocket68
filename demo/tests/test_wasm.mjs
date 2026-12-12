@@ -67,6 +67,9 @@ function uniqueFbColors() {
   return set.size;
 }
 
+const manifest = JSON.parse(fs.readFileSync("site/demo/roms/manifest.json", "utf8"));
+assert.equal(manifest.roms[0].id, "monitor", "R68 Monitor should be the default ROM");
+
 // 1. Plasma Demo
 loadRom("site/demo/roms/plasma.bin");
 for (let f = 0; f < 10; f++) {

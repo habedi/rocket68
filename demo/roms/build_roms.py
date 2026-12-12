@@ -1874,16 +1874,6 @@ def main() -> None:
 
     roms = [
         (
-            "plasma",
-            "Plasma Demo",
-            "plasma.bin",
-            "Animated 60 FPS multi-wave plasma with VBlank IRQ and LED scanner.",
-            "Left/Right: wave speed, Up/Down: palette shift",
-            8,
-            68000,
-            build_plasma_rom(),
-        ),
-        (
             "monitor",
             "R68 Monitor",
             "monitor.bin",
@@ -1892,6 +1882,16 @@ def main() -> None:
             8,
             68000,
             build_monitor_rom(),
+        ),
+        (
+            "plasma",
+            "Plasma Demo",
+            "plasma.bin",
+            "Animated 60 FPS multi-wave plasma with VBlank IRQ and LED scanner.",
+            "Left/Right: wave speed, Up/Down: palette shift",
+            8,
+            68000,
+            build_plasma_rom(),
         ),
         (
             "mandelbrot",

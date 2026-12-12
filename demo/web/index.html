@@ -50,6 +50,12 @@
         <button type="button" id="btn-hardware" class="btn">Hardware Map</button>
       </div>
 
+      <button type="button" id="btn-theme" class="theme-toggle" role="switch" aria-checked="false" aria-label="Toggle dark theme">
+        <span class="theme-toggle-label theme-toggle-bright">Bright</span>
+        <span class="theme-toggle-track" aria-hidden="true"><span class="theme-toggle-thumb"></span></span>
+        <span class="theme-toggle-label theme-toggle-dark">Dark</span>
+      </button>
+
       <nav class="nav-links" aria-label="Documentation links">
         <a href="../">Docs</a>
         <a href="../demo-computer/">Guide</a>
@@ -63,9 +69,12 @@
         <div class="panel-header">
           <h2>Display (256 x 192)</h2>
           <div class="telemetry">
-            <span id="status-pill" class="status-pill status-running">RUNNING</span>
-            <span id="fps-readout" class="metric">0 FPS</span>
-            <span id="mhz-readout" class="metric">0.00 MHz</span>
+            <span id="status-pill" class="status-pill status-running">
+              <span class="power-led" aria-hidden="true"></span>
+              <span id="status-text">RUNNING</span>
+            </span>
+            <span id="fps-readout" class="metric metric-fps">0 FPS</span>
+            <span id="mhz-readout" class="metric metric-mhz">0.00 MHz</span>
           </div>
         </div>
 

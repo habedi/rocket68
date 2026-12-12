@@ -20,9 +20,11 @@ const el = {
   btnReset: document.getElementById("btn-reset"),
   btnUpload: document.getElementById("btn-upload"),
   btnHardware: document.getElementById("btn-hardware"),
+  btnTheme: document.getElementById("btn-theme"),
   btnClearTerm: document.getElementById("btn-clear-term"),
   screen: document.getElementById("screen"),
   statusPill: document.getElementById("status-pill"),
+  statusText: document.getElementById("status-text"),
   fpsReadout: document.getElementById("fps-readout"),
   mhzReadout: document.getElementById("mhz-readout"),
   ledsStrip: document.getElementById("leds-strip"),
@@ -181,22 +183,53 @@ function updateStatusPill() {
   const pill = el.statusPill;
   pill.className = "status-pill";
   if (state.trapped) {
-    pill.textContent = "TRAP";
+    el.statusText.textContent = "TRAP";
     pill.classList.add("status-halted");
   } else if (flags & 2) {
-    pill.textContent = "HALTED";
+    el.statusText.textContent = "HALTED";
     pill.classList.add("status-halted");
   } else if (flags & 1) {
-    pill.textContent = state.running ? "STOP/IRQ" : "PAUSED";
+    el.statusText.textContent = state.running ? "STOP/IRQ" : "PAUSED";
     pill.classList.add(state.running ? "status-running" : "status-paused");
   } else if (state.running) {
-    pill.textContent = "RUNNING";
+    el.statusText.textContent = "RUNNING";
     pill.classList.add("status-running");
   } else {
-    pill.textContent = "PAUSED";
+    el.statusText.textContent = "PAUSED";
     pill.classList.add("status-paused");
   }
   el.btnRun.textContent = state.running ? "Pause" : "Run";
+}
+
+function applyTheme(theme) {
+  const isDark = theme === "dark";
+  if (isDark) {
+    document.documentElement.dataset.theme = "dark";
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  el.btnTheme.setAttribute("aria-checked", String(isDark));
+  try {
+    localStorage.setItem("r68-theme", isDark ? "dark" : "bright");
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
+
+function initTheme() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem("r68-theme");
+  } catch {
+    saved = null;
+  }
+  if (saved === "dark" || saved === "bright") {
+    applyTheme(saved);
+  } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+    applyTheme("dark");
+  } else {
+    applyTheme("bright");
+  }
 }
 
 function hex32(val) {
@@ -606,6 +639,11 @@ function bindEvents() {
     el.hardwareDialog.showModal();
   });
 
+  el.btnTheme.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "bright" : "dark";
+    applyTheme(next);
+  });
+
   el.btnUpload.addEventListener("click", () => {
     el.uploadDialog.showModal();
   });
@@ -635,6 +673,7 @@ function bindEvents() {
 }
 
 async function boot() {
+  initTheme();
   try {
     await instantiateWasm();
     const manifestResp = await fetch("./roms/manifest.json");
@@ -656,7 +695,7 @@ async function boot() {
     appendTerminal(`[BOOT ERROR] ${err.message}\n`);
     state.trapped = true;
     state.running = false;
-    el.statusPill.textContent = "ERROR";
+    el.statusText.textContent = "ERROR";
     el.statusPill.className = "status-pill status-halted";
   }
 }

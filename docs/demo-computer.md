@@ -18,8 +18,8 @@ The demo pairs the unmodified Rocket 68 CPU core and disassembler with a self-co
 
 All four built-in ROMs are assembled from Python using `demo/roms/build_roms.py` without requiring an external 68k cross-compiler:
 
+- R68 Monitor (default): interactive serial ROM monitor supporting `help`, `info`, `dump`, `poke`, `leds`, `draw`, `bench`, and `clear`.
 - Plasma Demo: animated 60 Hz multi-wave plasma with VBlank LED scanning and keyboard speed and palette controls.
-- R68 Monitor: interactive serial ROM monitor supporting `help`, `info`, `dump`, `poke`, `leds`, `draw`, `bench`, and `clear`.
 - Mandelbrot Set: 256 by 192 fixed-point Mandelbrot renderer with pan, zoom, and cycle-count reporting.
 - 68k Snake: playable 32 by 24 grid Snake game driven by the VBlank timer and `SYS_RNG`.
 
