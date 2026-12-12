@@ -8,10 +8,12 @@
 
 [![Tests](https://img.shields.io/github/actions/workflow/status/habedi/rocket68/tests.yml?label=tests&style=flat&labelColor=282c34&logo=github)](https://github.com/habedi/rocket68/actions/workflows/tests.yml)
 [![Code Coverage](https://img.shields.io/codecov/c/github/habedi/rocket68?label=coverage&style=flat&labelColor=282c34&logo=codecov)](https://codecov.io/gh/habedi/rocket68)
+[![Benchmarks](https://img.shields.io/github/actions/workflow/status/habedi/rocket68/benchmarks.yml?label=benchmarks&style=flat&labelColor=282c34&logo=github)](https://github.com/habedi/rocket68/actions/workflows/benchmarks.yml)
 [![Docs](https://img.shields.io/badge/docs-read-3776ab?label=docs&style=flat&labelColor=282c34&logo=readthedocs)](https://habedi.github.io/rocket68/)
 [![License](https://img.shields.io/badge/license-MIT-3776ab?label=license&style=flat&labelColor=282c34&logo=open-source-initiative)](LICENSE)
 [![Zig](https://img.shields.io/badge/zig-0.17-F7A41D?style=flat&labelColor=282c34&logo=zig)](https://ziglang.org/download/)
 [![Release](https://img.shields.io/github/release/habedi/rocket68.svg?label=release&style=flat&labelColor=282c34&logo=github)](https://github.com/habedi/rocket68/releases/latest)
+<br>
 [![R68-1 Demo](https://img.shields.io/badge/r68--1%20demo-open-507ec6?style=flat&labelColor=282c34&logo=webassembly)](https://habedi.github.io/rocket68/demo/)
 [![Supported CPUs](https://img.shields.io/badge/cpus-68000%20%2F%2068010-507ec6?style=flat&labelColor=282c34)](ROADMAP.md)
 
@@ -144,11 +146,14 @@ You can run the `make help` command to see the available targets and options inc
 
 ---
 
+### Demo
+
+**A web-based microcomputer demo powered by Rocket 68 is available [here](https://habedi.github.io/rocket68/demo/).**
+
 ### Documentation
 
 The project documentation is available [here](https://habedi.github.io/rocket68/).
 The detailed API documentation (generated with Doxygen) is available [here](https://habedi.github.io/rocket68/doxygen/index.html).
-A web-based microcomputer demo powered by Rocket 68 is available [here](https://habedi.github.io/rocket68/demo/).
 
 ### Header Files
 
