@@ -52,6 +52,7 @@ This document outlines the implemented features and the future goals for the pro
 - [x] Execution debug hooks (instruction hook, PC change, RESET/TAS callbacks)
 - [x] Advanced timeslice management (voluntary yielding and dynamic cycle modification)
 - [x] CPU state serialization and save state support
+- [x] WebAssembly build and browser microcomputer demo (R68-1 on GitHub Pages)
 
 ### Compatibility and Advanced CPU Features
 
