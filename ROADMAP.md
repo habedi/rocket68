@@ -55,19 +55,11 @@ This document outlines the implemented features and the future goals for the pro
 
 ### Compatibility and Advanced CPU Features
 
-- [x] Partial post-68000 opcode coverage (`MOVEC`, `MOVES`, `RTD`, and `BKPT`)
-- [x] 68000 and 68010 model selection API and per-model behavior gates
-- [x] 68010 DBcc loop execution, format 8 exception frames, and opcode-fetch retry
-- [x] 68010 restart and software completion of MOVE operand bus cycles, including in DBcc loop mode
-- [x] 68010 restart and software completion of MOVEM transfers, with progress across the register list
-- [x] 68010 restart and software completion of the TAS read-modify-write cycle
-- [x] 68010 halt on a second fault during group-0 exception entry or a reset vector fault
-- [x] 68010 format 8 RTE accessibility probe and halt on a subsequent frame-read fault
-- [x] 68010 restart of RTE frame reads through the accessibility probe
-- [x] Remaining 68010 operand restart and software-completed bus cycles, plus cycle-accurate timing
+- [x] 68000 and 68010 model selection and 68010 instructions (`MOVEC`, `MOVES`, `RTD`, `BKPT`, `MOVE from CCR`, PC-relative `CMPI`, and `VBR`/`SFC`/`DFC`)
+- [x] 68010 cycle-accurate instruction and `DBcc` loop-mode timing
+- [x] 68010 format 8 exception frames, double-fault halting, and `RTE` bus-cycle restart and software completion
 - [ ] Instruction support and model profiles for 68020, 68030, and 68040 CPUs
-- [x] Full 68010+ exception vector base handling (`VBR` applied to exception/interrupt vector fetch)
-- [ ] 68010+ stack model completeness (ISP/MSP where applicable and model-specific exception stack frames)
+- [ ] 68020+ stack model completeness (`ISP`/`MSP` and model-specific exception stack frames)
 - [ ] 68020+ integer/control opcode coverage (bitfield family, `CAS/CAS2`, `CHK2/CMP2`, `CALLM/RTM`, `PACK/UNPK`, etc.)
 - [ ] PMMU emulation (68851/68030/68040 translation and PMMU instruction behavior)
 - [ ] FPU emulation (68881/68882/68040 FPU instruction set and state)
