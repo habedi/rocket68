@@ -175,9 +175,11 @@ typedef struct M68kCpu {
     u16 fault_output;           /**< 68010 data output buffer for a failed write. */
     u16 fault_ssw;              /**< Fault status word for exception frames. */
     u16 fault_restart;          /**< 68010 continuation for the active operand access. */
-    u32 fault_writeback;        /**< Address register writeback, MOVEM base, or cached RTE SR and format. */
-    u32 fault_next_address;     /**< Pending second MOVE.L address or cached RTE PC. */
-    u16 fault_next_word;        /**< Pending transfer word, cached read data, or cached RTE version word. */
+    u32 fault_writeback; /**< Address register writeback, MOVEM base, or cached RTE SR and format.
+                          */
+    u32 fault_next_address; /**< Pending second MOVE.L address or cached RTE PC. */
+    u16 fault_next_word; /**< Pending transfer word, cached read data, or cached RTE version word.
+                          */
     u16 fault_transfer_opcode;  /**< Opcode of a suspended MOVE or MOVEM. */
     u16 fault_movem_mask;       /**< MOVEM registers with transfers still pending. */
     u16 fault_move_flags;       /**< Condition codes to commit after a suspended MOVE.L. */
@@ -205,15 +207,15 @@ typedef struct M68kCpu {
     bool fault_trap_active;     /**< Group-0 fault trap active for the current step. */
     jmp_buf fault_trap;         /**< Non-local escape target for group-0 fault aborts. */
 
-    M68kModel model; /**< CPU model profile; gates later-family instructions. */
-    u32 vbr;         /**< Vector base register (model extension path). */
-    u32 sfc;         /**< Source function code register (model extension path). */
-    u32 dfc;         /**< Destination function code register (model extension path). */
-    bool moves_access; /**< MOVES operand access uses SFC or DFC. */
-    u32 loop_pc;       /**< Address of the 68010 loop body. */
-    u16 loop_body;     /**< Prefetched 68010 loop body. */
-    u16 loop_dbcc;     /**< DBcc opcode held in the 68010 loop. */
-    bool loop_active;  /**< The 68010 is executing from its loop buffer. */
+    M68kModel model;      /**< CPU model profile; gates later-family instructions. */
+    u32 vbr;              /**< Vector base register (model extension path). */
+    u32 sfc;              /**< Source function code register (model extension path). */
+    u32 dfc;              /**< Destination function code register (model extension path). */
+    bool moves_access;    /**< MOVES operand access uses SFC or DFC. */
+    u32 loop_pc;          /**< Address of the 68010 loop body. */
+    u16 loop_body;        /**< Prefetched 68010 loop body. */
+    u16 loop_dbcc;        /**< DBcc opcode held in the 68010 loop. */
+    bool loop_active;     /**< The 68010 is executing from its loop buffer. */
     bool loop_prefetched; /**< The branch target has already been fetched. */
 
     int target_cycles;    /**< Timeslice target cycles accumulator. */

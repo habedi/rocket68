@@ -250,8 +250,8 @@ void m68k_exec_clr(M68kCpu* cpu, u16 opcode) {
     }
 
     bool is_68010 = cpu->model == M68K_MODEL_68010;
-    M68kEA ea = is_68010 ? m68k_calc_ea_addr(cpu, mode, reg, size)
-                        : m68k_calc_ea(cpu, mode, reg, size);
+    M68kEA ea =
+        is_68010 ? m68k_calc_ea_addr(cpu, mode, reg, size) : m68k_calc_ea(cpu, mode, reg, size);
 
     if (ea.is_reg && !ea.is_addr) {
         u32 mask = (size == SIZE_BYTE) ? 0xFF : (size == SIZE_WORD) ? 0xFFFF : 0xFFFFFFFF;

@@ -23,7 +23,9 @@ void m68k_finish_move_write(M68kCpu* cpu, u32 address, u16 value, M68kSize size,
 }
 
 static M68kSize move_size(u16 opcode) {
-    return ((opcode >> 12) & 3) == 1 ? SIZE_BYTE : ((opcode >> 12) & 3) == 3 ? SIZE_WORD : SIZE_LONG;
+    return ((opcode >> 12) & 3) == 1   ? SIZE_BYTE
+           : ((opcode >> 12) & 3) == 3 ? SIZE_WORD
+                                       : SIZE_LONG;
 }
 
 static void move_to_destination(M68kCpu* cpu, u16 opcode, M68kSize size, u32 value) {
@@ -68,8 +70,8 @@ static void move_to_destination(M68kCpu* cpu, u16 opcode, M68kSize size, u32 val
         full_flags |= M68K_SR_N;
     else if (size == SIZE_LONG && (s32)value < 0)
         full_flags |= M68K_SR_N;
-    if ((size == SIZE_BYTE && (u8)value == 0) ||
-        (size == SIZE_WORD && (u16)value == 0) || (size == SIZE_LONG && value == 0)) {
+    if ((size == SIZE_BYTE && (u8)value == 0) || (size == SIZE_WORD && (u16)value == 0) ||
+        (size == SIZE_LONG && value == 0)) {
         full_flags |= M68K_SR_Z;
     }
 
@@ -139,7 +141,8 @@ static void move_to_destination(M68kCpu* cpu, u16 opcode, M68kSize size, u32 val
         }
 
         bool split_long = size == SIZE_LONG && (dest_mode == 4 || !cpu->write32_cb);
-        bool restartable_write = cpu->model == M68K_MODEL_68010 && (size != SIZE_LONG || split_long);
+        bool restartable_write =
+            cpu->model == M68K_MODEL_68010 && (size != SIZE_LONG || split_long);
         if (restartable_write) {
             cpu->fault_restart = M68K_FORMAT8_MOVE_WRITE;
             if (commit_after_write) {
@@ -156,8 +159,8 @@ static void move_to_destination(M68kCpu* cpu, u16 opcode, M68kSize size, u32 val
                 cpu->fault_next_address = reverse ? address : address + 2;
                 cpu->fault_next_word = reverse ? high : low;
                 cpu->fault_move_flags = full_flags;
-                m68k_finish_move_write(cpu, reverse ? address + 2 : address,
-                                       reverse ? low : high, SIZE_WORD, false);
+                m68k_finish_move_write(cpu, reverse ? address + 2 : address, reverse ? low : high,
+                                       SIZE_WORD, false);
                 cpu->cycles_remaining -= fault_refund;
                 return;
             }
@@ -203,7 +206,8 @@ void m68k_finish_move_read(M68kCpu* cpu, u32 address, u16 input, bool completed)
     cpu->ir = opcode;
     unsigned source = opcode & 0x3F;
     cpu->operand_program_space = source == 0x3A || source == 0x3B;
-    u32 value = completed ? input : m68k_read_size(cpu, address, size == SIZE_LONG ? SIZE_WORD : size);
+    u32 value =
+        completed ? input : m68k_read_size(cpu, address, size == SIZE_LONG ? SIZE_WORD : size);
     if (size == SIZE_LONG) {
         if (restart & M68K_FORMAT8_MOVE_NEXT) {
             // Keep the first word in the frame if the second read faults.
@@ -238,8 +242,7 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
     }
 
     bool memory_source = src_mode >= 2 && (src_mode != 7 || src_reg < 4);
-    if (cpu->model == M68K_MODEL_68010 && memory_source &&
-        (size != SIZE_LONG || !cpu->read32_cb)) {
+    if (cpu->model == M68K_MODEL_68010 && memory_source && (size != SIZE_LONG || !cpu->read32_cb)) {
         /* Retain the resolved address and defer postincrement until both words are read. */
         M68kEA source = m68k_calc_ea_addr(cpu, src_mode == 3 ? 2 : src_mode, src_reg, size);
         cpu->fault_restart = M68K_FORMAT8_MOVE_READ;
@@ -248,7 +251,8 @@ void m68k_exec_move(M68kCpu* cpu, u16 opcode) {
         cpu->fault_pc_valid = true;
         if (src_mode == 3) {
             cpu->fault_restart |= M68K_FORMAT8_WRITEBACK | src_reg;
-            cpu->fault_writeback = source.address + ((size == SIZE_BYTE && src_reg == 7) ? 2 : size);
+            cpu->fault_writeback =
+                source.address + ((size == SIZE_BYTE && src_reg == 7) ? 2 : size);
         }
         if (size == SIZE_LONG) {
             cpu->fault_restart |= M68K_FORMAT8_MOVE_LONG | M68K_FORMAT8_MOVE_NEXT;
@@ -323,10 +327,13 @@ bool m68k_movem_valid(u16 opcode) {
            (load ? mode != 4 : mode != 3 && (mode != 7 || reg <= 1));
 }
 
-static u16 movem_word(M68kCpu* cpu, u32 address, u16 value, bool load, bool resumed, bool completed) {
+static u16 movem_word(M68kCpu* cpu, u32 address, u16 value, bool load, bool resumed,
+                      bool completed) {
     if (!completed) {
-        if (load) value = m68k_read_16(cpu, address);
-        else m68k_write_16(cpu, address, value);
+        if (load)
+            value = m68k_read_16(cpu, address);
+        else
+            m68k_write_16(cpu, address, value);
     }
     // Long RTE timing already includes the retried bus cycle.
     if (!resumed) cpu->cycles_remaining -= 4;
@@ -418,8 +425,8 @@ void m68k_exec_movem(M68kCpu* cpu, u16 opcode) {
     cpu->cycles_remaining -= m68k_movem_ea_cycles(mode, reg, dir_mem_to_reg);
     if (dir_mem_to_reg) cpu->cycles_remaining += 4;
 
-    bool split_transfer = !size_long || mode == 4 ||
-                          (dir_mem_to_reg ? !cpu->read32_cb : !cpu->write32_cb);
+    bool split_transfer =
+        !size_long || mode == 4 || (dir_mem_to_reg ? !cpu->read32_cb : !cpu->write32_cb);
     if (cpu->model == M68K_MODEL_68010 && split_transfer) {
         cpu->fault_pc = cpu->pc;
         cpu->fault_pc_valid = true;
@@ -605,8 +612,7 @@ void m68k_exec_movep(M68kCpu* cpu, u16 opcode) {
         case 4: {
             u8 b0 = m68k_read_8(cpu, addr);
             u8 b1 = m68k_read_8(cpu, addr + 2);
-            cpu->d_regs[data_reg].l = (cpu->d_regs[data_reg].l & 0xFFFF0000) |
-                                      ((u32)b0 << 8) | b1;
+            cpu->d_regs[data_reg].l = (cpu->d_regs[data_reg].l & 0xFFFF0000) | ((u32)b0 << 8) | b1;
             break;
         }
         case 5: {
@@ -614,8 +620,7 @@ void m68k_exec_movep(M68kCpu* cpu, u16 opcode) {
             u8 b1 = m68k_read_8(cpu, addr + 2);
             u8 b2 = m68k_read_8(cpu, addr + 4);
             u8 b3 = m68k_read_8(cpu, addr + 6);
-            cpu->d_regs[data_reg].l =
-                ((u32)b0 << 24) | ((u32)b1 << 16) | ((u32)b2 << 8) | b3;
+            cpu->d_regs[data_reg].l = ((u32)b0 << 24) | ((u32)b1 << 16) | ((u32)b2 << 8) | b3;
             break;
         }
         case 6:

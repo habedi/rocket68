@@ -165,6 +165,49 @@ pub fn build(b: *std.Build) void {
     wasm_step.dependOn(&wasm_static_install.step);
     wasm_step.dependOn(&wasm_exe_install.step);
 
+    // --- WASM demo computer build step ---
+    const demo_step = b.step("demo", "Build Rocket 68 Computer WASM demo (wasm32-wasi)");
+    if (rootPathExists(b, "demo")) {
+        const demo_mod = b.createModule(.{
+            .target = wasm_target,
+            .optimize = optimize,
+        });
+
+        const demo_exe = b.addExecutable(.{
+            .name = "rocket68_demo",
+            .root_module = demo_mod,
+        });
+
+        demo_mod.addIncludePath(b.path("include"));
+        demo_mod.addIncludePath(b.path("demo/src"));
+        demo_mod.link_libc = true;
+        demo_mod.addCSourceFiles(.{
+            .files = wasm_src_files,
+            .flags = wasm_c_flags,
+        });
+        demo_mod.addCSourceFiles(.{
+            .files = &.{
+                "src/disasm.c",
+                "demo/src/machine.c",
+                "demo/src/wasm_exports.c",
+            },
+            .flags = wasm_c_flags,
+        });
+        if (!wasm_native_sjlj) {
+            demo_mod.addIncludePath(b.path("src/wasm_compat"));
+            demo_mod.addCSourceFiles(.{
+                .files = wasm_stub_files,
+                .flags = wasm_c_flags,
+            });
+        }
+        demo_exe.entry = .disabled;
+        demo_exe.rdynamic = true;
+        demo_exe.import_symbols = true;
+
+        const demo_install = b.addInstallArtifact(demo_exe, .{});
+        demo_step.dependOn(&demo_install.step);
+    }
+
     const test_step = b.step("test-unit", "Run unit tests");
     const test_exists = rootPathExists(b, "tests");
     if (test_exists) {
