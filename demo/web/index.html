@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Rocket 68 Computer (R68-1) | WebAssembly Demo</title>
+  <title>Rocket 68 Computer (R68-1) Demo</title>
   <link rel="icon" type="image/svg+xml" href="./logo.svg">
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -13,7 +13,7 @@
       <img src="./logo.svg" alt="Rocket 68 logo" class="brand-logo" width="32" height="32">
       <div>
         <h1>Rocket 68 Computer</h1>
-        <p class="subtitle">R68-1 Motorola 68000 / 68010 WebAssembly Microcomputer</p>
+        <p class="subtitle">R68-1 Motorola 68000 / 68010 Microcomputer</p>
       </div>
     </div>
 
@@ -45,7 +45,7 @@
       <div class="button-group">
         <button type="button" id="btn-run" class="btn btn-primary">Pause</button>
         <button type="button" id="btn-step" class="btn">Step</button>
-        <button type="button" id="btn-reset" class="btn">Reset</button>
+        <button type="button" id="btn-reset" class="btn btn-danger">Reset</button>
         <button type="button" id="btn-upload" class="btn">Load .bin/.srec</button>
         <button type="button" id="btn-hardware" class="btn">Hardware Map</button>
       </div>
@@ -155,7 +155,7 @@
   </main>
 
   <footer class="footer">
-    <p>Powered by Rocket 68 compiled to WebAssembly with Zig. All execution runs locally in your browser.</p>
+    <p>Powered by Rocket 68. Everything runs locally in your browser.</p>
   </footer>
 
   <dialog id="hardware-dialog" closedby="any" aria-labelledby="hw-dialog-title">

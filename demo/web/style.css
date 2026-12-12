@@ -1,15 +1,35 @@
+/*
+ * Sanzo Wada, A Dictionary of Color Combinations, Combination 325:
+ *   1. Eugenia Red | B: #da525d
+ *   2. Naples Yellow:   #fbe6a0
+ *   3. Yellow Ocher:    #e2b540
+ *   4. Deep Slate Green:#112f2c
+ *
+ * Derived neutrals and contrast-adjusted states are labeled as adaptations.
+ */
 :root {
-  --bg: #0f1218;
-  --surface: #171c25;
-  --surface-alt: #1e2531;
-  --border: #2c3546;
-  --text: #e6ebf4;
-  --muted: #98a4b8;
-  --accent: #f5b800;
-  --accent-strong: #ffca28;
-  --ok: #3cd070;
-  --warn: #f5b800;
-  --err: #ff5c6c;
+  --wada-eugenia-red: #da525d;
+  --wada-naples-yellow: #fbe6a0;
+  --wada-yellow-ocher: #e2b540;
+  --wada-deep-slate-green: #112f2c;
+
+  --bg: #0a1e1c; /* adaptation: darkened Deep Slate Green page backdrop */
+  --surface: var(--wada-deep-slate-green);
+  --surface-alt: #183d39; /* adaptation: elevated tint of Deep Slate Green */
+  --surface-inset: #081715; /* adaptation: deep shade of Deep Slate Green for wells */
+  --border: #29544f; /* adaptation: panel hairline derived from Deep Slate Green */
+  --border-control: #528c84; /* adaptation: interactive control border */
+  --text: var(--wada-naples-yellow);
+  --muted: #b8c5b4; /* adaptation: muted label text blended from Naples Yellow and Deep Slate Green */
+  --accent: var(--wada-yellow-ocher);
+  --accent-strong: var(--wada-naples-yellow);
+  --accent-ink: #0a1e1c; /* adaptation: dark ink for high contrast on Yellow Ocher and Naples Yellow */
+  --ok: #7fd4c5; /* adaptation: lightened teal tint of Deep Slate Green */
+  --warn: var(--wada-yellow-ocher);
+  --err: var(--wada-eugenia-red);
+  --err-text: #f28b93; /* adaptation: lightened Eugenia Red | B for readable status text */
+  --led-off-bg: #0d2421; /* adaptation: recessed LED well */
+  --led-off-text: #8ca8a2; /* adaptation: readable off-LED label */
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --sans: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
 }
@@ -43,7 +63,7 @@ body {
   gap: 1rem;
   padding: 0.75rem 1.25rem;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 2px solid var(--border);
 }
 
 .brand {
@@ -88,7 +108,7 @@ select,
 input[type="text"] {
   background: var(--surface-alt);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
   padding: 0.35rem 0.55rem;
   font-size: 0.85rem;
@@ -104,7 +124,7 @@ input[type="text"] {
 .btn {
   background: var(--surface-alt);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
   padding: 0.38rem 0.7rem;
   font-size: 0.85rem;
@@ -116,9 +136,14 @@ input[type="text"] {
   border-color: var(--accent);
 }
 
+.btn-danger:hover {
+  border-color: var(--err);
+  color: var(--err-text);
+}
+
 .btn-primary {
   background: var(--accent);
-  color: #111419;
+  color: var(--accent-ink);
   border-color: var(--accent);
   font-weight: 700;
 }
@@ -221,22 +246,25 @@ input[type="text"] {
 }
 
 .status-running {
-  background: rgba(60, 208, 112, 0.16);
+  background: rgba(127, 212, 197, 0.14);
   color: var(--ok);
+  border: 1px solid rgba(127, 212, 197, 0.4);
 }
 
 .status-paused {
-  background: rgba(245, 184, 0, 0.18);
+  background: rgba(226, 181, 64, 0.16);
   color: var(--warn);
+  border: 1px solid rgba(226, 181, 64, 0.45);
 }
 
 .status-halted {
-  background: rgba(255, 92, 108, 0.18);
-  color: var(--err);
+  background: rgba(218, 82, 93, 0.18);
+  color: var(--err-text);
+  border: 1px solid var(--err);
 }
 
 .screen-frame {
-  background: #06080c;
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.5rem;
@@ -300,16 +328,17 @@ input:focus-visible {
   justify-content: center;
   font-size: 0.7rem;
   font-family: var(--mono);
-  background: #232936;
-  color: #6f7a8e;
+  background: var(--led-off-bg);
+  color: var(--led-off-text);
   border: 1px solid var(--border);
 }
 
 .led.on {
   background: var(--accent);
-  color: #111419;
+  color: var(--accent-ink);
+  border-color: var(--accent-strong);
   font-weight: 700;
-  box-shadow: 0 0 8px rgba(245, 184, 0, 0.55);
+  box-shadow: 0 0 8px rgba(226, 181, 64, 0.45);
 }
 
 .rom-hint {
@@ -327,7 +356,7 @@ input:focus-visible {
 .pad-btn {
   background: var(--surface-alt);
   color: var(--text);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 6px;
   padding: 0.3rem 0.6rem;
   font-size: 0.8rem;
@@ -337,7 +366,7 @@ input:focus-visible {
 
 .pad-btn.active {
   background: var(--accent);
-  color: #111419;
+  color: var(--accent-ink);
   border-color: var(--accent);
 }
 
@@ -345,15 +374,16 @@ input:focus-visible {
   margin: 0;
   height: 210px;
   overflow-y: auto;
-  background: #090c11;
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.65rem 0.75rem;
   font-family: var(--mono);
   font-size: 0.8rem;
-  color: #d6f5d6;
+  color: var(--text);
   white-space: pre-wrap;
   word-break: break-word;
+  scrollbar-color: var(--border-control) var(--surface-inset);
 }
 
 .uart-form {
@@ -406,7 +436,8 @@ input:focus-visible {
 }
 
 .reg-row.changed {
-  background: rgba(245, 184, 0, 0.18);
+  background: rgba(226, 181, 64, 0.22);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .reg-name {
@@ -416,7 +447,7 @@ input:focus-visible {
 .disasm-view,
 .mem-view {
   margin: 0;
-  background: #0b0e14;
+  background: var(--surface-inset);
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 0.55rem 0.65rem;
@@ -424,6 +455,7 @@ input:focus-visible {
   font-size: 0.76rem;
   overflow-x: auto;
   line-height: 1.42;
+  scrollbar-color: var(--border-control) var(--surface-inset);
 }
 
 .mem-form {
