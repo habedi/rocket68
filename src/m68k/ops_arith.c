@@ -433,10 +433,12 @@ void m68k_exec_mul(M68kCpu* cpu, u16 opcode) {
         result = op1 * op2;
     }
 
-    /* 68000 multiply timing is data dependent: 2 * (17 + n) + 4, where n
-     * counts one bits in the operand for MULU, and bit transitions for
-     * MULS. */
-    {
+    if (cpu->model == M68K_MODEL_68010) {
+        cpu->cycles_remaining -= (is_signed && (op2 & 0x8000)) ? 42 : 40;
+    } else {
+        /* 68000 multiply timing is data dependent: 2 * (17 + n) + 4, where n
+         * counts one bits in the operand for MULU, and bit transitions for
+         * MULS. */
         u16 d = is_signed ? (u16)((op2 << 1) ^ op2) : (u16)op2;
         int m = 17;
         for (; d; d >>= 1) {
@@ -470,6 +472,16 @@ void m68k_exec_div(M68kCpu* cpu, u16 opcode) {
     u32 dividend = cpu->d_regs[reg_idx].l;
 
     if (divisor_raw == 0) {
+        if (cpu->model == M68K_MODEL_68010) {
+            cpu->sr &= ~(M68K_SR_N | M68K_SR_Z | M68K_SR_V | M68K_SR_C);
+            if (is_signed) {
+                cpu->sr |= M68K_SR_Z;
+            } else {
+                s16 d = (s16)(dividend >> 16);
+                if (d < 0) cpu->sr |= M68K_SR_N;
+                if (d == 0) cpu->sr |= M68K_SR_Z;
+            }
+        }
         m68k_exception(cpu, 5);
         return;
     }
@@ -480,8 +492,18 @@ void m68k_exec_div(M68kCpu* cpu, u16 opcode) {
         int64_t s_quot = s_dividend / s_divisor;
         int64_t s_rem = s_dividend % s_divisor;
 
-        /* DIVS timing per 68000 microcode, measured by the corpus. */
-        {
+        if (cpu->model == M68K_MODEL_68010) {
+            s32 sd = (s32)dividend;
+            s16 sv = (s16)divisor_raw;
+            u32 adividend = (sd < 0) ? (u32)(-(int64_t)sd) : (u32)sd;
+            u32 advisor = (sv < 0) ? (u32)(-(s32)sv) : (u32)sv;
+            if ((adividend >> 16) >= advisor) {
+                cpu->cycles_remaining -= 16;
+            } else {
+                cpu->cycles_remaining -= (sd < 0) ? 120 : 118;
+            }
+        } else {
+            /* DIVS timing per 68000 microcode, measured by the corpus. */
             s32 sd = (s32)dividend;
             s16 sv = (s16)divisor_raw;
             int m = (sd < 0) ? 7 : 6;
@@ -518,29 +540,52 @@ void m68k_exec_div(M68kCpu* cpu, u16 opcode) {
         u32 quotient = dividend / divisor_raw;
         u32 remainder = dividend % divisor_raw;
 
-        /* DIVU timing per 68000 microcode: 10 on overflow, otherwise a
-         * per-quotient-bit walk of the restoring division. */
-        if ((dividend >> 16) >= divisor_raw) {
-            cpu->cycles_remaining -= 10;
-        } else {
-            int m = 38;
-            u32 d = dividend;
-            u32 hdivisor = divisor_raw << 16;
-            for (int i = 0; i < 15; i++) {
-                if ((s32)d < 0) {
-                    d <<= 1;
-                    d -= hdivisor;
-                } else {
-                    d <<= 1;
-                    if (d >= hdivisor) {
+        if (cpu->model == M68K_MODEL_68010) {
+            if ((dividend >> 16) >= divisor_raw) {
+                cpu->cycles_remaining -= 8;
+            } else {
+                int m = 78;
+                u32 d = dividend;
+                u32 hdivisor = divisor_raw << 16;
+                for (int i = 0; i < 15; i++) {
+                    if ((s32)d < 0) {
+                        d <<= 1;
                         d -= hdivisor;
-                        m += 1;
                     } else {
+                        d <<= 1;
+                        if (d >= hdivisor) {
+                            d -= hdivisor;
+                        }
                         m += 2;
                     }
                 }
+                cpu->cycles_remaining -= m;
             }
-            cpu->cycles_remaining -= 2 * m;
+        } else {
+            /* DIVU timing per 68000 microcode: 10 on overflow, otherwise a
+             * per-quotient-bit walk of the restoring division. */
+            if ((dividend >> 16) >= divisor_raw) {
+                cpu->cycles_remaining -= 10;
+            } else {
+                int m = 38;
+                u32 d = dividend;
+                u32 hdivisor = divisor_raw << 16;
+                for (int i = 0; i < 15; i++) {
+                    if ((s32)d < 0) {
+                        d <<= 1;
+                        d -= hdivisor;
+                    } else {
+                        d <<= 1;
+                        if (d >= hdivisor) {
+                            d -= hdivisor;
+                            m += 1;
+                        } else {
+                            m += 2;
+                        }
+                    }
+                }
+                cpu->cycles_remaining -= 2 * m;
+            }
         }
 
         if (quotient > 0xFFFF) {
@@ -661,7 +706,7 @@ void m68k_exec_cmpi(M68kCpu* cpu, u16 opcode) {
     else
         return;
 
-    if (mode == 1 || (mode == 7 && reg > 1)) {
+    if (mode == 1 || (mode == 7 && reg > (cpu->model >= M68K_MODEL_68010 ? 3 : 1))) {
         m68k_exception(cpu, 4);
         return;
     }

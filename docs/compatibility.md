@@ -6,8 +6,13 @@ This page lists current compatibility notes and scope limits based on the curren
 
 - `m68k_set_model` selects the CPU profile per instance; the default is `M68K_MODEL_68000`.
 - On the 68000 profile the later-family instructions (`MOVEC`, `MOVES`, `RTD`, and `BKPT`) raise illegal-instruction exceptions, matching real hardware.
-- On the 68010 profile those instructions execute, group 1 and 2 exception frames carry a format 0 format/vector word, RTE validates the format word and raises a format error (vector 14) on a nonzero format, MOVE from SR is privileged, and MOVE from CCR is available.
-- The 68010 profile is functional, not cycle accurate. Group 0 exceptions still push the 68000 frame, and loop mode is not modeled.
+- The 68010 profile enables `MOVEC`, `MOVES`, `RTD`, `BKPT`, `MOVE from CCR`, and PC-relative `CMPI` addressing modes. It requires supervisor mode for `MOVE from SR`.
+- The 68010 uses format 0 for ordinary exceptions and a 58-byte format 8 frame for bus and address errors. `RTE` can retry or software-complete opcode fetches, instruction extension-word fetches, stack pushes and pops, and memory operand reads, writes, and read-modify-write cycles across all 68010 instructions, including either word of a split longword transfer. A suspended `MOVEM` retains the remaining register mask and leaves earlier transfers intact. A handler can complete a supported bus cycle and set the frame's rerun bit; for a data read it supplies the value in the frame's data input buffer, and for an instruction fetch it supplies the value in the frame's instruction input buffer. Aggregate 32-bit callback faults can be retried with the rerun bit clear, while setting the rerun bit on an aggregate 32-bit callback fault raises vector 14.
+- A 68010 `TAS` bus fault sets the read-modify-write bit in the format 8 frame. Unless the handler completes the entire operation and sets the rerun bit, `RTE` repeats the read and write at the saved operand address. A fault after the read preserves the postincrement already applied. The host receives separate byte read and write callbacks.
+- The 68010 halts if a second fault interrupts bus or address error stacking, vector fetch, or the handler's first opcode fetch. A fault while loading the reset vectors also halts the CPU. This halt survives save and restore, ignores interrupts, and clears on `m68k_reset()`.
+- For a format 8 `RTE`, the 68010 checks the internal version and probes the last word at SP + 56. A bus error before or during the probe takes vector 2 and stacks a new frame below the original. Returning from that handler resumes at the failed read and preserves the frame words already read. A handler can supply a failed word read through the data input buffer and rerun bit. An aggregate 32-bit PC read can be retried as a whole. A bus error while reading the remaining frame halts the CPU with the original frame still on the stack.
+- Eligible one-word instructions can run in a DBcc loop without repeated instruction fetches. Loop state survives save and restore. A fault during a loop-mode body saves the buffered loop words in the format 8 frame so `RTE` can resume the loop without refetching them.
+- 68010 instruction and DBcc loop-mode timing match 68010 hardware, verified against Moira. Internal words in format 8 frames remain approximate.
 
 ## Address Space and Memory Model
 
@@ -17,7 +22,8 @@ This page lists current compatibility notes and scope limits based on the curren
 
 ## Callback Behavior Notes
 
-- `fc_callback` is emitted for memory reads/writes and instruction fetches.
+- `fc_callback` is emitted for memory reads, memory writes, and instruction fetches. On the 68010, `MOVES` uses SFC for its operand read and DFC for its operand write. Instruction and extension fetches retain the program function code.
+- On the 68010, `BKPT` emits `M68K_FC_CPU_SPACE` before taking the illegal-instruction exception.
 - The interrupt acknowledge path emits the FC callback with `M68K_FC_INT_ACK` before the vector is resolved, for vectored and autovectored responses alike.
 - `pc_changed_callback` is triggered when PC is changed through `m68k_set_pc`.
 - Direct PC writes (for example, in `m68k_reset` and `m68k_fetch`) do not call `pc_changed_callback`.
@@ -43,7 +49,7 @@ This page lists current compatibility notes and scope limits based on the curren
 
 - `VBR`, `SFC`, and `DFC` fields exist and are accessible through `MOVEC`.
 - Exception vector fetch uses `VBR + vector * 4`; `m68k_reset` clears `VBR` to zero, matching 68010-class reset behavior, so the base is zero unless a program moves it.
-- `SFC`/`DFC` values are stored but not used to drive bus access behavior.
+- `MOVES` drives SFC on operand reads and DFC on operand writes.
 
 ## Context Save/Restore Format
 

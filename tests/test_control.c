@@ -737,14 +737,14 @@ void test_movec(void) {
     m68k_write_16(&cpu, 8, 0x4E7B);
     m68k_write_16(&cpu, 10, 0x8000);  // A0 -> SFC (A=1, Reg=0, 0x000)
     m68k_step(&cpu);
-    assert(cpu.sfc == 0x123);
+    assert(cpu.sfc == 3);
 
     // MOVEC DFC, A1
     cpu.dfc = 0x456;
     m68k_write_16(&cpu, 12, 0x4E7A);
     m68k_write_16(&cpu, 14, 0x9001);  // A1 <- DFC (A=1, Reg=1, 0x001)
     m68k_step(&cpu);
-    assert(cpu.a_regs[1].l == 0x456);
+    assert(cpu.a_regs[1].l == 6);
 
     /* MOVEC to DFC, MOVEC to/from USP, and MOVEC from SFC */
     cpu.d_regs[0].l = 0x00000005;
@@ -760,7 +760,7 @@ void test_movec(void) {
     for (int i = 0; i < 4; i++) m68k_step(&cpu);
     assert(cpu.dfc == 5);
     assert(cpu.usp == 0x3456);
-    assert(cpu.d_regs[2].l == 0x123);
+    assert(cpu.d_regs[2].l == 3);
     assert(cpu.d_regs[3].l == 0x3456);
 
     // Privilege test (User mode)
@@ -770,6 +770,7 @@ void test_movec(void) {
     // Privilege violation vector (8) is fetched relative to VBR (0x800 here).
     m68k_write_32(&cpu, 0x820, 0x100);
     cpu.a_regs[7].l = 0x400;
+    cpu.ssp = 0x400;
     m68k_step(&cpu);
     assert(cpu.pc == 0x100);
 

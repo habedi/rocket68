@@ -141,6 +141,23 @@ int main(void) {
     test_regression_illegal_ea_modes_trap();
     test_regression_target_bus_error_on_control_flow();
     test_regression_group0_fault_suppresses_trace();
+    test_regression_68010_bus_behavior();
+    test_regression_68010_format8();
+    test_regression_68010_rte_frame_reads();
+    test_regression_68010_move_write_restart();
+    test_regression_68010_move_long_write_restart();
+    test_regression_68010_move_source_restart();
+    test_regression_68010_move_source_addressing();
+    test_regression_68010_loop_mode();
+    test_regression_68010_loop_mode_restart();
+    test_regression_68010_movem_restart();
+    test_regression_68010_movem_long_store_restart();
+    test_regression_68010_tas_restart();
+    test_regression_68010_double_fault();
+    test_regression_68010_cmpi_pc_relative();
+    test_regression_68010_timing_and_loop_mode();
+    test_regression_68010_operand_replay();
+    test_regression_68010_ext_fetch_and_loop_replay();
     test_regression_save_state_preserves_model();
     test_regression_loader_validates_hex_and_count();
 

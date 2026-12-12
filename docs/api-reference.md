@@ -103,7 +103,8 @@ Returns PC.
 
 Selects the CPU model profile for this instance.
 The default after `m68k_init` is `M68K_MODEL_68000`, where the later-family instructions `MOVEC`, `MOVES`, `RTD`, and `BKPT` raise illegal-instruction exceptions.
-`M68K_MODEL_68010` enables those instructions.
+`M68K_MODEL_68010` enables those instructions, format 0 and format 8 exception frames, and DBcc loop mode.
+See [CPU Model Scope](compatibility.md#cpu-model-scope) for restart and timing limits.
 
 ### `M68kModel m68k_get_model(M68kCpu* cpu);`
 
@@ -191,7 +192,8 @@ Return vector number, `M68K_INT_ACK_AUTOVECTOR`, or `M68K_INT_ACK_SPURIOUS`.
 
 ### `void m68k_set_fc_callback(M68kCpu* cpu, M68kFcCallback callback);`
 
-Called before bus/program accesses with the active FC value.
+Called before bus accesses with the active function code.
+The 68010 reports SFC or DFC for a `MOVES` operand access and `M68K_FC_CPU_SPACE` for a breakpoint acknowledge.
 
 ### `void m68k_set_instr_hook_callback(M68kCpu* cpu, M68kInstrHookCallback callback);`
 
@@ -208,7 +210,8 @@ This is separate from `m68k_reset()`.
 
 ### `void m68k_set_tas_callback(M68kCpu* cpu, M68kTasCallback callback);`
 
-Called by `TAS`; non-zero return allows write-back, zero blocks write-back.
+Called by `TAS` after a successful read. Return nonzero to allow writeback or zero to block it.
+On the 68010, `RTE` can retry the full memory `TAS` operation after a bus fault. The callback runs again if the retried read succeeds.
 
 ### `void m68k_set_illg_callback(M68kCpu* cpu, M68kIllgCallback callback);`
 
@@ -229,6 +232,7 @@ Line-A and line-F opcodes take vectors 10 and 11 without invoking this callback.
 
 Use these to route memory access to a host bus implementation (for mapped IO/peripherals or custom memory models).
 Pass `NULL` to disable a callback and fall back to default flat-memory behavior for that access width.
+On the 68010, 32-bit memory operands and stack transfers use two word reads or writes when the corresponding 32-bit callback is absent. Predecrement destinations always write two words, low word first. Word transfers use the corresponding 16-bit callback when installed.
 
 ### `void m68k_raise_bus_error(M68kCpu* cpu);`
 

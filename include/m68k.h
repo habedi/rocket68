@@ -72,6 +72,8 @@ typedef int (*M68kIntAckCallback)(M68kCpu* cpu, int level);
 #define M68K_FC_SUPV_PROG 6
 /** @brief Function code for interrupt acknowledge cycle. */
 #define M68K_FC_INT_ACK 7
+/** @brief CPU space function code used by 68010 breakpoint acknowledge. */
+#define M68K_FC_CPU_SPACE 7
 
 /** @brief Function code callback emitted for each bus/program access context. */
 typedef void (*M68kFcCallback)(M68kCpu* cpu, unsigned int new_fc);
@@ -160,15 +162,39 @@ typedef struct M68kCpu {
     u32 ssp;                    /**< Supervisor stack pointer shadow. */
     bool stopped;               /**< STOP state latch. */
     bool trace_pending;         /**< Trace pending latch. */
+    bool halted;                /**< Double bus-fault halt latch cleared by reset. */
+    bool fault_handler_pending; /**< Group-0 handler opcode has yet to be fetched. */
     int exception_thrown;       /**< Exception state marker. */
     int exception_depth;        /**< Nesting depth of active exception processing. */
     bool in_address_error;      /**< Address error re-entry guard. */
     u8 memory_callback_state;   /**< Internal callback state: idle, active, or fault reported. */
-    bool in_bus_error;          /**< Bus error re-entry guard. */
+    bool in_bus_error;          /**< Bus error re-entry and double-fault guard. */
     u32 fault_address;          /**< Fault address latched for exception frames. */
     u32 fault_pc;               /**< PC value pushed in group-0 frames when valid. */
     u16 fault_ir;               /**< Fault IR latched for exception frames. */
+    u16 fault_output;           /**< 68010 data output buffer for a failed write. */
     u16 fault_ssw;              /**< Fault status word for exception frames. */
+    u16 fault_restart;          /**< 68010 continuation for the active operand access. */
+    u32 fault_writeback;        /**< Address register writeback, MOVEM base, or cached RTE SR and format. */
+    u32 fault_next_address;     /**< Pending second MOVE.L address or cached RTE PC. */
+    u16 fault_next_word;        /**< Pending transfer word, cached read data, or cached RTE version word. */
+    u16 fault_transfer_opcode;  /**< Opcode of a suspended MOVE or MOVEM. */
+    u16 fault_movem_mask;       /**< MOVEM registers with transfers still pending. */
+    u16 fault_move_flags;       /**< Condition codes to commit after a suspended MOVE.L. */
+    u8 bus_trace_mode;          /**< Transient 68010 bus-trace state: off, record, or replay. */
+    u8 replay_cycle;            /**< Current bus-cycle index during record or replay. */
+    u8 replay_target_cycle;     /**< Faulted bus-cycle index to resume on RTE. */
+    u8 replay_cache_count;      /**< Number of cached 16-bit read/fetch words. */
+    u8 replay_cache_idx;        /**< Next cached word index during replay. */
+    u8 replay_ccr;              /**< Initial CCR bits before the suspended instruction. */
+    bool replay_completed;      /**< Rerun flag from the resumed format 8 SSW. */
+    bool replay_aggregate;      /**< Active access used an aggregate 32-bit callback. */
+    u16 replay_opcode;          /**< Opcode of the suspended instruction. */
+    u16 replay_supplied;        /**< Software-supplied DIB or IIB word for RR = 1. */
+    u32 replay_ppc;             /**< Start PC of the suspended instruction. */
+    u32 replay_fault_address;   /**< Saved fault address from the format 8 frame. */
+    u32 replay_a_regs[8];       /**< Pre-instruction A0-A7 snapshot for diffing. */
+    u16 replay_cache[6];        /**< Cached 16-bit read/fetch words for replay. */
     bool fault_program_access;  /**< Fault access type marker. */
     bool fault_valid;           /**< Fault information validity flag. */
     bool fault_pc_valid;        /**< Fault PC validity flag. */
@@ -183,6 +209,12 @@ typedef struct M68kCpu {
     u32 vbr;         /**< Vector base register (model extension path). */
     u32 sfc;         /**< Source function code register (model extension path). */
     u32 dfc;         /**< Destination function code register (model extension path). */
+    bool moves_access; /**< MOVES operand access uses SFC or DFC. */
+    u32 loop_pc;       /**< Address of the 68010 loop body. */
+    u16 loop_body;     /**< Prefetched 68010 loop body. */
+    u16 loop_dbcc;     /**< DBcc opcode held in the 68010 loop. */
+    bool loop_active;  /**< The 68010 is executing from its loop buffer. */
+    bool loop_prefetched; /**< The branch target has already been fetched. */
 
     int target_cycles;    /**< Timeslice target cycles accumulator. */
     int cycles_remaining; /**< Remaining cycles in current timeslice. */
@@ -226,6 +258,8 @@ void m68k_init(M68kCpu* cpu, u8* memory, u32 memory_size);
 
 /**
  * @brief Reset CPU state and load initial vectors from memory.
+ *
+ * Clears the 68010 double bus-fault halt latch before loading the vectors.
  * @param cpu CPU context.
  */
 void m68k_reset(M68kCpu* cpu);
@@ -430,7 +464,8 @@ void m68k_set_int_ack_callback(M68kCpu* cpu, M68kIntAckCallback callback);
  * @param cpu CPU context.
  * @param callback Callback function pointer or NULL.
  *
- * The callback is invoked before memory/program accesses with the active function code.
+ * MOVES uses SFC for operand reads and DFC for operand writes on the 68010.
+ * A 68010 breakpoint acknowledge reports M68K_FC_CPU_SPACE.
  */
 void m68k_set_fc_callback(M68kCpu* cpu, M68kFcCallback callback);
 
