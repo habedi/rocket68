@@ -181,6 +181,20 @@ typedef struct M68kCpu {
     u16 fault_transfer_opcode;  /**< Opcode of a suspended MOVE or MOVEM. */
     u16 fault_movem_mask;       /**< MOVEM registers with transfers still pending. */
     u16 fault_move_flags;       /**< Condition codes to commit after a suspended MOVE.L. */
+    u8 bus_trace_mode;          /**< Transient 68010 bus-trace state: off, record, or replay. */
+    u8 replay_cycle;            /**< Current bus-cycle index during record or replay. */
+    u8 replay_target_cycle;     /**< Faulted bus-cycle index to resume on RTE. */
+    u8 replay_cache_count;      /**< Number of cached 16-bit read/fetch words. */
+    u8 replay_cache_idx;        /**< Next cached word index during replay. */
+    u8 replay_ccr;              /**< Initial CCR bits before the suspended instruction. */
+    bool replay_completed;      /**< Rerun flag from the resumed format 8 SSW. */
+    bool replay_aggregate;      /**< Active access used an aggregate 32-bit callback. */
+    u16 replay_opcode;          /**< Opcode of the suspended instruction. */
+    u16 replay_supplied;        /**< Software-supplied DIB or IIB word for RR = 1. */
+    u32 replay_ppc;             /**< Start PC of the suspended instruction. */
+    u32 replay_fault_address;   /**< Saved fault address from the format 8 frame. */
+    u32 replay_a_regs[8];       /**< Pre-instruction A0-A7 snapshot for diffing. */
+    u16 replay_cache[6];        /**< Cached 16-bit read/fetch words for replay. */
     bool fault_program_access;  /**< Fault access type marker. */
     bool fault_valid;           /**< Fault information validity flag. */
     bool fault_pc_valid;        /**< Fault PC validity flag. */

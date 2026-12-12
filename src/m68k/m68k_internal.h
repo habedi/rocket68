@@ -37,9 +37,16 @@ u32 m68k_read_size(M68kCpu* cpu, u32 address, M68kSize size);
 void m68k_write_size(M68kCpu* cpu, u32 address, u32 value, M68kSize size);
 
 enum {
+    M68K_BUS_TRACE_OFF = 0,
+    M68K_BUS_TRACE_RECORD = 1,
+    M68K_BUS_TRACE_REPLAY = 2
+};
+
+enum {
     M68K_FORMAT8_SIZE = 58,
     M68K_FORMAT8_VERSION_MASK = 0x3C00,
     M68K_FORMAT8_DATA_INPUT = 20,
+    M68K_FORMAT8_INSTR_INPUT = 24,
     M68K_FORMAT8_INTERNAL = 26,
     M68K_FORMAT8_WRITEBACK_VALUE = 28,
     M68K_FORMAT8_MOVE_CCR = 32,
@@ -65,7 +72,20 @@ enum {
     M68K_FORMAT8_WRITEBACK = 8,
     M68K_FORMAT8_SSW_RR = 0x8000,
     M68K_FORMAT8_SSW_RMW = 0x0800,
-    M68K_FORMAT8_SSW_BYTE = 0x0100
+    M68K_FORMAT8_SSW_BYTE = 0x0100,
+    M68K_FORMAT8_REPLAY = 0x8000,
+    M68K_FORMAT8_REPLAY_IF = 0x0200,
+    M68K_FORMAT8_REPLAY_AGGREGATE = 0x0080,
+    M68K_FORMAT8_REPLAY_CACHE_SHIFT = 4,
+    M68K_FORMAT8_REPLAY_CACHE_MASK = 0x0070,
+    M68K_FORMAT8_REPLAY_CYCLE_MASK = 0x000F,
+    M68K_FORMAT8_REPLAY_OPCODE = 28,
+    M68K_FORMAT8_REPLAY_PPC = 30,
+    M68K_FORMAT8_REPLAY_LOOP_DBCC = 34,
+    M68K_FORMAT8_REPLAY_META = 36,
+    M68K_FORMAT8_REPLAY_AN0 = 38,
+    M68K_FORMAT8_REPLAY_AN1 = 42,
+    M68K_FORMAT8_REPLAY_CACHE = 46
 };
 
 static inline bool m68k_tas_restart(u16 restart) {
@@ -217,5 +237,6 @@ void m68k_exec_reset(M68kCpu* cpu, u16 opcode);
 void m68k_exec_movec(M68kCpu* cpu, u16 opcode);
 void m68k_exec_rtd(M68kCpu* cpu, u16 opcode);
 void m68k_exec_bkpt(M68kCpu* cpu, u16 opcode);
+void m68k_replay_instruction(M68kCpu* cpu, u16 opcode);
 
 #endif

@@ -132,6 +132,16 @@ test-musashi: ## Run Musashi's test suite
 	rm -f "$$tmp_log"; \
 	exit $$status
 
+.PHONY: test-68010-moira
+test-68010-moira: $(OBJ_FILES) | $(BIN_DIR) ## Run 68010 differential tests against Moira
+	@if [ ! -d external/moira ]; then \
+		echo "Moira submodule missing. Run 'git submodule update --init --recursive'"; \
+		exit 1; \
+	fi
+	$(CXX) -O2 -std=c++20 -I$(INC_DIR) -Iexternal/moira/Moira \
+		$(TEST_DIR)/test_68010_moira.cpp $(OBJ_FILES) -o $(BIN_DIR)/test_68010_moira
+	./$(BIN_DIR)/test_68010_moira
+
 
 .PHONY: test-bcd
 test-bcd: ## Run BCD test suite

@@ -2854,3 +2854,669 @@ void test_regression_callback_bus_error(void) {
     assert(memory[0x300] == 6);
     printf("Regression: callback bus error test passed!\n");
 }
+
+static int step_cycles(M68kCpu* cpu) {
+    int before = m68k_cycles_run(cpu);
+    m68k_step(cpu);
+    return m68k_cycles_run(cpu) - before;
+}
+
+void test_regression_68010_cmpi_pc_relative(void) {
+    M68kCpu cpu;
+    u8 memory[4096] = {0};
+
+    /* 68000 must still trap on PC-relative CMPI. */
+    m68k_init(&cpu, memory, sizeof(memory));
+    m68k_write_32(&cpu, 0, 0x800);
+    m68k_write_32(&cpu, 4, 0x100);
+    m68k_write_32(&cpu, 4 * 4, 0x400);
+    m68k_write_16(&cpu, 0x100, 0x0C7A); /* CMPI.W #$1234, ($10,PC) */
+    m68k_write_16(&cpu, 0x102, 0x1234);
+    m68k_write_16(&cpu, 0x104, 0x0010);
+    m68k_reset(&cpu);
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    assert(cpu.exception_thrown == 4);
+
+    /* 68010 executes (d16,PC) and (d8,PC,Xn) CMPI cleanly. */
+    memset(memory, 0, sizeof(memory));
+    m68k_init(&cpu, memory, sizeof(memory));
+    m68k_set_model(&cpu, M68K_MODEL_68010);
+    m68k_write_32(&cpu, 0, 0x800);
+    m68k_write_32(&cpu, 4, 0x100);
+    m68k_write_16(&cpu, 0x100, 0x0C7A); /* CMPI.W #$1234, (d16,PC) */
+    m68k_write_16(&cpu, 0x102, 0x1234);
+    m68k_write_16(&cpu, 0x104, 0x0020); /* 0x104 + 0x20 = 0x124 */
+    m68k_write_16(&cpu, 0x124, 0x1234);
+    m68k_write_16(&cpu, 0x106, 0x0C3B); /* CMPI.B #$55, (d8,PC,D0.W) */
+    m68k_write_16(&cpu, 0x108, 0x0055);
+    m68k_write_16(&cpu, 0x10A, 0x000E); /* PC=0x10A + 0x0E + 4 = 0x11C */
+    memory[0x11C] = 0x55;
+    m68k_write_16(&cpu, 0x10C, 0x0CBA); /* CMPI.L #$11223344, (d16,PC) */
+    m68k_write_32(&cpu, 0x10E, 0x11223344);
+    m68k_write_16(&cpu, 0x112, 0x000E); /* 0x112 + 0x0E = 0x120 */
+    m68k_write_32(&cpu, 0x120, 0x11223344);
+    m68k_write_32(&cpu, 4 * 4, 0x400);
+    m68k_write_16(&cpu, 0x114, 0x067A); /* ADDI.W #$1234, (d16,PC) (illegal) */
+    m68k_write_16(&cpu, 0x116, 0x1234);
+    m68k_write_16(&cpu, 0x118, 0x0010);
+    m68k_reset(&cpu);
+    cpu.d_regs[0].l = 4;
+
+    assert(step_cycles(&cpu) == 16);
+    assert(cpu.pc == 0x106);
+    assert((cpu.sr & M68K_SR_Z) != 0);
+
+    assert(step_cycles(&cpu) == 18);
+    assert(cpu.pc == 0x10C);
+    assert((cpu.sr & M68K_SR_Z) != 0);
+
+    assert(step_cycles(&cpu) == 24);
+    assert(cpu.pc == 0x114);
+    assert((cpu.sr & M68K_SR_Z) != 0);
+
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    assert(cpu.exception_thrown == 4);
+    printf("Regression: 68010 CMPI PC-relative test passed!\n");
+}
+
+void test_regression_68010_timing_and_loop_mode(void) {
+    M68kCpu cpu;
+    u8 memory[8192] = {0};
+    m68k_init(&cpu, memory, sizeof(memory));
+    m68k_set_model(&cpu, M68K_MODEL_68010);
+    m68k_write_32(&cpu, 0, 0x800);
+    m68k_write_32(&cpu, 4, 0x100);
+    m68k_write_32(&cpu, 5 * 4, 0x400);
+    m68k_write_32(&cpu, 6 * 4, 0x420);
+
+    /* MULU / MULS / DIVU / DIVS / CLR / MOVES / Scc / TAS / CHK / ANDI SR / ADD.L / BCLR */
+    m68k_write_16(&cpu, 0x100, 0xC0C1); /* MULU D1,D0 */
+    m68k_write_16(&cpu, 0x102, 0xC1C1); /* MULS D1,D0 */
+    m68k_write_16(&cpu, 0x104, 0x80C1); /* DIVU D1,D0 (overflow) */
+    m68k_write_16(&cpu, 0x106, 0x81C1); /* DIVS D1,D0 (neg normal) */
+    m68k_write_16(&cpu, 0x108, 0x4280); /* CLR.L D0 */
+    m68k_write_16(&cpu, 0x10A, 0x42B0); /* CLR.L (0,A0,D2.W) */
+    m68k_write_16(&cpu, 0x10C, 0x2000);
+    m68k_write_16(&cpu, 0x10E, 0x0E50); /* MOVES.W (A0),D0 */
+    m68k_write_16(&cpu, 0x110, 0x0000);
+    m68k_write_16(&cpu, 0x112, 0x50C0); /* ST D0 */
+    m68k_write_16(&cpu, 0x114, 0x50D0); /* ST (A0) */
+    m68k_write_16(&cpu, 0x116, 0x4AD0); /* TAS (A0) */
+    m68k_write_16(&cpu, 0x118, 0x4AD8); /* TAS (A0)+ */
+    m68k_write_16(&cpu, 0x11A, 0x027C); /* ANDI #$2700,SR */
+    m68k_write_16(&cpu, 0x11C, 0x2700);
+    m68k_write_16(&cpu, 0x11E, 0xD081); /* ADD.L D1,D0 */
+    m68k_write_16(&cpu, 0x120, 0x0390); /* BCLR D1,(A0) */
+    m68k_write_16(&cpu, 0x122, 0x4181); /* CHK D1,D0 (pass) */
+    m68k_reset(&cpu);
+
+    cpu.d_regs[0].l = 0x1234;
+    cpu.d_regs[1].l = 0xFFFF;
+    cpu.d_regs[2].l = 0;
+    cpu.a_regs[0].l = 0x300;
+    assert(step_cycles(&cpu) == 40); /* MULU */
+    cpu.d_regs[1].l = 0x8000;
+    assert(step_cycles(&cpu) == 42); /* MULS neg */
+    cpu.d_regs[0].l = 0x00050000;
+    cpu.d_regs[1].l = 0x0001;
+    assert(step_cycles(&cpu) == 8);  /* DIVU ovf */
+    cpu.d_regs[0].l = 0xFFFFFFF0;
+    cpu.d_regs[1].l = 0xFFFD;
+    assert(step_cycles(&cpu) == 120); /* DIVS neg */
+    assert(step_cycles(&cpu) == 6);   /* CLR.L D0 */
+    assert(step_cycles(&cpu) == 20);  /* CLR.L (d8,A0,Xn) */
+    assert(step_cycles(&cpu) == 18);  /* MOVES.W (A0),D0 */
+    assert(step_cycles(&cpu) == 4);   /* ST D0 */
+    assert(step_cycles(&cpu) == 10);  /* ST (A0) */
+    assert(step_cycles(&cpu) == 16);  /* TAS (A0) */
+    assert(step_cycles(&cpu) == 18);  /* TAS (A0)+ */
+    assert(step_cycles(&cpu) == 16);  /* ANDI #imm,SR */
+    assert(step_cycles(&cpu) == 6);   /* ADD.L D1,D0 */
+    assert(step_cycles(&cpu) == 14);  /* BCLR D1,(A0) */
+    cpu.d_regs[0].l = 5;
+    cpu.d_regs[1].l = 10;
+    assert(step_cycles(&cpu) == 8);   /* CHK pass */
+
+    /* DBcc loop mode: MOVE.L (A0)+,(A1)+ (body 12, loop exit 8) and CLR.W (A0)+ (body 8, exit 12). */
+    m68k_write_16(&cpu, 0x200, 0x22D8); /* MOVE.L (A0)+,(A1)+ */
+    m68k_write_16(&cpu, 0x202, 0x51C8); /* DBRA D0,$200 */
+    m68k_write_16(&cpu, 0x204, 0xFFFC);
+    m68k_set_pc(&cpu, 0x200);
+    cpu.d_regs[0].l = 1;
+    cpu.a_regs[0].l = 0x300;
+    cpu.a_regs[1].l = 0x340;
+    assert(step_cycles(&cpu) == 20); /* initial MOVE.L */
+    assert(step_cycles(&cpu) == 10); /* DBRA enter loop */
+    assert(step_cycles(&cpu) == 16); /* looped MOVE.L */
+    assert(step_cycles(&cpu) == 8);  /* DBRA exit loop (loopModeDelay=0) */
+
+    m68k_write_16(&cpu, 0x210, 0x4258); /* CLR.W (A0)+ */
+    m68k_write_16(&cpu, 0x212, 0x51C8); /* DBRA D0,$210 */
+    m68k_write_16(&cpu, 0x214, 0xFFFC);
+    m68k_set_pc(&cpu, 0x210);
+    cpu.d_regs[0].l = 1;
+    cpu.a_regs[0].l = 0x300;
+    assert(step_cycles(&cpu) == 8);  /* initial CLR.W */
+    assert(step_cycles(&cpu) == 10); /* DBRA enter loop */
+    assert(step_cycles(&cpu) == 4);  /* looped CLR.W */
+    assert(step_cycles(&cpu) == 12); /* DBRA exit loop (loopModeDelay=4) */
+
+    printf("Regression: 68010 timing and loop mode test passed!\n");
+}
+
+/* Shared fault-injection callbacks for 68010 REPLAY tests:
+ * memory[0x700] = fault trigger address (16-bit masked) or 0xFF/0x00 disabled;
+ * we use u32 globals for target fault address, read/write counters, and FC capture. */
+static u32 replay_fault_addr = 0xFFFFFFFFu;
+static u32 replay_fault_write_addr = 0xFFFFFFFFu;
+static int replay_fault_on_write_only = 0;
+static int replay_read_hits[0x40];
+static int replay_write_hits[0x40];
+static int replay_fetch_hits = 0;
+static unsigned int replay_last_fc = 0;
+static u32 replay_fc_addr = 0xFFFFFFFFu;
+
+static void replay_reset_probes(void) {
+    replay_fault_addr = 0xFFFFFFFFu;
+    replay_fault_write_addr = 0xFFFFFFFFu;
+    replay_fault_on_write_only = 0;
+    memset(replay_read_hits, 0, sizeof(replay_read_hits));
+    memset(replay_write_hits, 0, sizeof(replay_write_hits));
+    replay_fetch_hits = 0;
+    replay_last_fc = 0;
+    replay_fc_addr = 0xFFFFFFFFu;
+}
+
+static void replay_fc_cb(M68kCpu* cpu, unsigned int fc) {
+    (void)cpu;
+    replay_last_fc = fc;
+}
+
+static u8 replay_read8_cb(M68kCpu* cpu, u32 address) {
+    if (address >= 0x200 && address < 0x240) replay_read_hits[address - 0x200]++;
+    if (address == replay_fault_addr && !replay_fault_on_write_only) {
+        m68k_raise_bus_error(cpu);
+        return 0;
+    }
+    return cpu->memory[address];
+}
+
+static void replay_write8_cb(M68kCpu* cpu, u32 address, u8 value) {
+    if (address >= 0x200 && address < 0x240) replay_write_hits[address - 0x200]++;
+    if (address == replay_fault_write_addr ||
+        (address == replay_fault_addr && replay_fault_on_write_only)) {
+        m68k_raise_bus_error(cpu);
+        return;
+    }
+    cpu->memory[address] = value;
+}
+
+static u16 replay_read16_cb(M68kCpu* cpu, u32 address) {
+    if (address >= 0x200 && address < 0x240) replay_read_hits[address - 0x200]++;
+    if (address >= 0x100 && address < 0x140) replay_fetch_hits++;
+    if (address == replay_fc_addr) replay_fc_addr = replay_last_fc | 0x80000000u;
+    if (address == replay_fault_addr && !replay_fault_on_write_only) {
+        m68k_raise_bus_error(cpu);
+        return 0;
+    }
+    return (u16)((cpu->memory[address] << 8) | cpu->memory[address + 1]);
+}
+
+static void replay_write16_cb(M68kCpu* cpu, u32 address, u16 value) {
+    if (address >= 0x200 && address < 0x240) replay_write_hits[address - 0x200]++;
+    if (address == replay_fc_addr) replay_fc_addr = replay_last_fc | 0x80000000u;
+    if (address == replay_fault_write_addr ||
+        (address == replay_fault_addr && replay_fault_on_write_only)) {
+        m68k_raise_bus_error(cpu);
+        return;
+    }
+    cpu->memory[address] = (u8)(value >> 8);
+    cpu->memory[address + 1] = (u8)value;
+}
+
+static u32 replay_read32_cb(M68kCpu* cpu, u32 address) {
+    if (address == replay_fault_addr && !replay_fault_on_write_only) {
+        m68k_raise_bus_error(cpu);
+        return 0;
+    }
+    return ((u32)cpu->memory[address] << 24) | ((u32)cpu->memory[address + 1] << 16) |
+           ((u32)cpu->memory[address + 2] << 8) | (u32)cpu->memory[address + 3];
+}
+
+static void replay_setup_cpu(M68kCpu* cpu, u8* memory, size_t mem_size) {
+    memset(memory, 0, mem_size);
+    m68k_init(cpu, memory, (u32)mem_size);
+    m68k_set_model(cpu, M68K_MODEL_68010);
+    m68k_write_32(cpu, 0, 0x800);
+    m68k_write_32(cpu, 4, 0x100);
+    m68k_write_32(cpu, 2 * 4, 0x400);  /* Bus error */
+    m68k_write_32(cpu, 3 * 4, 0x400);  /* Address error */
+    m68k_write_32(cpu, 14 * 4, 0x500); /* Format error */
+    m68k_write_16(cpu, 0x400, 0x4E73); /* RTE */
+    m68k_reset(cpu);
+    m68k_set_read8_callback(cpu, replay_read8_cb);
+    m68k_set_read16_callback(cpu, replay_read16_cb);
+    m68k_set_write8_callback(cpu, replay_write8_cb);
+    m68k_set_write16_callback(cpu, replay_write16_cb);
+}
+
+void test_regression_68010_operand_replay(void) {
+    M68kCpu cpu;
+    u8 memory[4096];
+
+    /* 1. ALU split .L read fault on 2nd word: retry (RR=0) and software completion (RR=1 + DIB). */
+    for (int sw = 0; sw < 2; sw++) {
+        replay_reset_probes();
+        replay_setup_cpu(&cpu, memory, sizeof(memory));
+        m68k_write_16(&cpu, 0x100, 0xD098); /* ADD.L (A0)+, D0 */
+        m68k_write_32(&cpu, 0x200, 0x00010002);
+        cpu.a_regs[0].l = 0x200;
+        cpu.d_regs[0].l = 0x00000003;
+        replay_fault_addr = 0x202;
+
+        m68k_step(&cpu);
+        u32 sp = cpu.a_regs[7].l;
+        assert(cpu.pc == 0x400 && sp == 0x800 - 58);
+        assert(replay_read_hits[0] == 1 && replay_read_hits[2] == 1);
+
+        replay_fault_addr = 0xFFFFFFFFu;
+        if (sw) {
+            m68k_write_16(&cpu, sp + 20, 0x0005); /* DIB supplies 2nd word */
+            m68k_write_16(&cpu, sp + 8, m68k_read_16(&cpu, sp + 8) | 0x8000);
+        }
+        m68k_step(&cpu);
+        assert(cpu.pc == 0x102 && cpu.a_regs[7].l == 0x800);
+        assert(cpu.a_regs[0].l == 0x204);
+        assert(cpu.d_regs[0].l == (u32)(sw ? 0x00010008 : 0x00010005));
+        assert(replay_read_hits[0] == 1);
+        assert(replay_read_hits[2] == (sw ? 1 : 2));
+    }
+
+    /* 2. RMW write faults: ADD.L D0, (A0)+, ADDX.L -(A0), -(A1), ABCD -(A0), -(A1), BSET, LSL.W */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0xD198); /* ADD.L D0, (A0)+ */
+    m68k_write_32(&cpu, 0x200, 0x00010002);
+    cpu.a_regs[0].l = 0x200;
+    cpu.d_regs[0].l = 0x00020003;
+    replay_fault_on_write_only = 1;
+    replay_fault_addr = 0x202;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    assert(replay_read_hits[0] == 1 && replay_read_hits[2] == 1);
+    assert(replay_write_hits[0] == 1 && replay_write_hits[2] == 1);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x102 && cpu.a_regs[0].l == 0x204);
+    assert(m68k_read_32(&cpu, 0x200) == 0x00030005);
+    assert(replay_read_hits[0] == 1 && replay_read_hits[2] == 1);
+    assert(replay_write_hits[0] == 1 && replay_write_hits[2] == 2);
+
+    /* ADDX.L -(A0), -(A1) with X=1, Z=1: fault on 2nd write word, RR=1 completes it. */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0xD388); /* ADDX.L -(A0), -(A1) */
+    m68k_write_32(&cpu, 0x200, 0x00000001);
+    m68k_write_32(&cpu, 0x210, 0x00000002);
+    cpu.a_regs[0].l = 0x204;
+    cpu.a_regs[1].l = 0x214;
+    m68k_set_sr(&cpu, 0x2714); /* X=1, Z=1 */
+    replay_fault_on_write_only = 1;
+    replay_fault_addr = 0x212;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    u32 sp = cpu.a_regs[7].l;
+    /* Software-complete the 2nd write word into memory and set RR=1. */
+    memory[0x212] = (u8)(m68k_read_16(&cpu, sp + 16) >> 8);
+    memory[0x213] = (u8)m68k_read_16(&cpu, sp + 16);
+    m68k_write_16(&cpu, sp + 8, m68k_read_16(&cpu, sp + 8) | 0x8000);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x102 && cpu.a_regs[0].l == 0x200 && cpu.a_regs[1].l == 0x210);
+    assert(m68k_read_32(&cpu, 0x210) == 0x00000004);
+    assert((cpu.sr & M68K_SR_Z) == 0 && (cpu.sr & M68K_SR_X) == 0);
+    assert(replay_read_hits[0] == 1 && replay_read_hits[2] == 1);
+
+    /* ABCD -(A0), -(A1), BSET D0, (A0), LSL.W (A0) write faults. */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0xC308); /* ABCD -(A0), -(A1) */
+    memory[0x200] = 0x19;
+    memory[0x210] = 0x25;
+    cpu.a_regs[0].l = 0x201;
+    cpu.a_regs[1].l = 0x211;
+    m68k_set_sr(&cpu, 0x2710); /* X=1 */
+    replay_fault_on_write_only = 1;
+    replay_fault_addr = 0x210;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x102 && cpu.a_regs[0].l == 0x200 && cpu.a_regs[1].l == 0x210);
+    assert(memory[0x210] == 0x45);
+    assert(replay_read_hits[0] == 1 && replay_read_hits[0x10] == 1);
+
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0x01D0); /* BSET D0, (A0) */
+    m68k_write_16(&cpu, 0x102, 0xE3D0); /* LSL.W (A0) */
+    memory[0x200] = 0x01;
+    memory[0x201] = 0x02;
+    cpu.d_regs[0].l = 3;
+    cpu.a_regs[0].l = 0x200;
+    replay_fault_on_write_only = 1;
+    replay_fault_addr = 0x200;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x102 && memory[0x200] == 0x09);
+    assert(replay_read_hits[0] == 1);
+    replay_fault_addr = 0x200;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x104 && m68k_read_16(&cpu, 0x200) == 0x1204);
+
+    /* 3. Write-only ops: CLR.L (A0)+, ST (A0), MOVE SR,(A0), MOVES.L D0,(A0) with DFC, MOVEP.L */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0x4298); /* CLR.L (A0)+ */
+    m68k_write_16(&cpu, 0x102, 0x50D0); /* ST (A0) */
+    m68k_write_16(&cpu, 0x104, 0x40D0); /* MOVE SR, (A0) */
+    m68k_write_16(&cpu, 0x106, 0x0E90); /* MOVES.L D0, (A0) */
+    m68k_write_16(&cpu, 0x108, 0x0800);
+    m68k_write_16(&cpu, 0x10A, 0x01C8); /* MOVEP.L D0, 0(A0) */
+    m68k_write_16(&cpu, 0x10C, 0x0000);
+    m68k_write_32(&cpu, 0x200, 0xFFFFFFFFu);
+    cpu.a_regs[0].l = 0x200;
+    cpu.d_regs[0].l = 0x11223344u;
+    cpu.dfc = 1; /* User data */
+    replay_fault_write_addr = 0x202;
+    m68k_step(&cpu); /* CLR.L (A0)+ faults on 2nd word */
+    assert(cpu.pc == 0x400);
+    replay_fault_write_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x102 && cpu.a_regs[0].l == 0x204 && m68k_read_32(&cpu, 0x200) == 0);
+
+    replay_fault_write_addr = 0x204;
+    m68k_step(&cpu); /* ST (A0) */
+    replay_fault_write_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x104 && memory[0x204] == 0xFF);
+
+    replay_fault_write_addr = 0x204;
+    m68k_step(&cpu); /* MOVE SR, (A0) */
+    replay_fault_write_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x106 && m68k_read_16(&cpu, 0x204) == 0x2704);
+
+    m68k_set_fc_callback(&cpu, replay_fc_cb);
+    replay_fc_addr = 0x206;
+    replay_fault_write_addr = 0x206;
+    m68k_step(&cpu); /* MOVES.L D0, (A0) faults on 2nd word */
+    assert(cpu.pc == 0x400);
+    replay_fault_write_addr = 0xFFFFFFFFu;
+    replay_fc_addr = 0x206;
+    m68k_step(&cpu);
+    m68k_set_fc_callback(&cpu, NULL);
+    assert(cpu.pc == 0x10A && m68k_read_32(&cpu, 0x204) == 0x11223344u);
+    assert(replay_fc_addr == (0x80000000u | 1u));
+
+    replay_fault_write_addr = 0x208;
+    m68k_step(&cpu); /* MOVEP.L D0, 0(A0) faults on 3rd byte */
+    assert(cpu.pc == 0x400);
+    replay_fault_write_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x10E && memory[0x204] == 0x11 && memory[0x206] == 0x22 &&
+           memory[0x208] == 0x33 && memory[0x20A] == 0x44);
+
+    /* 4. Stack ops (PEA, LINK, UNLK, JSR, BSR, RTS, RTR, RTD) faulting on push/pop. */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0x4878); /* PEA $1234.W */
+    m68k_write_16(&cpu, 0x102, 0x1234);
+    m68k_write_16(&cpu, 0x104, 0x4E56); /* LINK A6, #-4 */
+    m68k_write_16(&cpu, 0x106, 0xFFFC);
+    m68k_write_16(&cpu, 0x108, 0x4E5E); /* UNLK A6 */
+    m68k_write_16(&cpu, 0x10A, 0x4E74); /* RTD #4 */
+    m68k_write_16(&cpu, 0x10C, 0x0004);
+    cpu.a_regs[6].l = 0x11223344u;
+    m68k_set_sr(&cpu, 0x0000); /* User mode so USP faults don't collide with SSP */
+    cpu.a_regs[7].l = 0x300;
+    replay_fault_write_addr = 0x2FE;
+    m68k_step(&cpu); /* PEA push faults on 2nd word */
+    assert(cpu.pc == 0x400);
+    replay_fault_write_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x104 && cpu.a_regs[7].l == 0x2FC && m68k_read_32(&cpu, 0x2FC) == 0x1234);
+
+    replay_fault_write_addr = 0x2FA;
+    m68k_step(&cpu); /* LINK push faults on 2nd word */
+    assert(cpu.pc == 0x400);
+    replay_fault_write_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x108 && cpu.a_regs[6].l == 0x2F8 && cpu.a_regs[7].l == 0x2F4);
+
+    replay_fault_addr = 0x2FA;
+    m68k_step(&cpu); /* UNLK pop faults on 2nd word */
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x10A && cpu.a_regs[6].l == 0x11223344u && cpu.a_regs[7].l == 0x2FC);
+
+    m68k_write_32(&cpu, 0x2FC, 0x00000180u);
+    m68k_write_16(&cpu, 0x180, 0x4E77); /* RTR */
+    m68k_write_16(&cpu, 0x304, 0x0005); /* CCR for RTR */
+    m68k_write_32(&cpu, 0x306, 0x00000190u);
+    replay_fault_addr = 0x2FE;
+    m68k_step(&cpu); /* RTD pop faults on 2nd word */
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x180 && cpu.a_regs[7].l == 0x304);
+
+    replay_fault_addr = 0x306;
+    m68k_step(&cpu); /* RTR faults on PC high word */
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x190 && (cpu.sr & 0x1F) == 0x05 && cpu.a_regs[7].l == 0x30A);
+
+    /* 5. Cascading faults + save/restore across a REPLAY handler. */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0xD190); /* ADD.L D0, (A0) */
+    m68k_write_32(&cpu, 0x200, 0x00010002u);
+    cpu.a_regs[0].l = 0x200;
+    cpu.d_regs[0].l = 0x00030004u;
+    replay_fault_addr = 0x202;
+    m68k_step(&cpu); /* Fault 1: read word 2 */
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    replay_fault_write_addr = 0x200;
+    m68k_step(&cpu); /* RTE -> read word 2 succeeds -> Fault 2: write word 1 */
+    assert(cpu.pc == 0x400);
+    /* Complete write word 1 in software (RR=1) and fault on write word 2. */
+    sp = cpu.a_regs[7].l;
+    memory[0x200] = (u8)(m68k_read_16(&cpu, sp + 16) >> 8);
+    memory[0x201] = (u8)m68k_read_16(&cpu, sp + 16);
+    m68k_write_16(&cpu, sp + 8, m68k_read_16(&cpu, sp + 8) | 0x8000);
+    replay_fault_write_addr = 0x202;
+    m68k_step(&cpu); /* Fault 3: write word 2 */
+    assert(cpu.pc == 0x400);
+    replay_fault_write_addr = 0xFFFFFFFFu;
+    /* Save & restore into a fresh CPU instance before final RTE. */
+    u8 blob[512];
+    size_t blob_len = m68k_serialize(&cpu, blob, sizeof(blob));
+    assert(blob_len != 0);
+    M68kCpu restored;
+    u8 memory2[4096];
+    memcpy(memory2, memory, sizeof(memory));
+    m68k_init(&restored, memory2, sizeof(memory2));
+    assert(m68k_deserialize(&restored, blob, blob_len));
+    m68k_set_read8_callback(&restored, replay_read8_cb);
+    m68k_set_read16_callback(&restored, replay_read16_cb);
+    m68k_set_write8_callback(&restored, replay_write8_cb);
+    m68k_set_write16_callback(&restored, replay_write16_cb);
+    m68k_step(&restored);
+    assert(restored.pc == 0x102 && restored.a_regs[7].l == 0x800);
+    assert(m68k_read_32(&restored, 0x200) == 0x00040006u);
+
+    /* 6. Aggregate 32-bit callback fault: RR=0 retries, RR=1 raises vector 14. */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_set_read32_callback(&cpu, replay_read32_cb);
+    m68k_write_16(&cpu, 0x100, 0xD090); /* ADD.L (A0), D0 */
+    m68k_write_32(&cpu, 0x200, 0x00010002u);
+    cpu.a_regs[0].l = 0x200;
+    cpu.d_regs[0].l = 0x00000003u;
+    replay_fault_addr = 0x200;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    sp = cpu.a_regs[7].l;
+    /* First test RR=1 -> vector 14. */
+    m68k_write_16(&cpu, sp + 8, m68k_read_16(&cpu, sp + 8) | 0x8000);
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x500 && cpu.exception_thrown == 14);
+    /* Now test RR=0 -> retries 32-bit callback cleanly. */
+    m68k_set_pc(&cpu, 0x100);
+    cpu.a_regs[7].l = 0x800;
+    cpu.d_regs[0].l = 0x00000003u;
+    replay_fault_addr = 0x200;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x102 && cpu.d_regs[0].l == 0x00010005u);
+
+    printf("Regression: 68010 operand replay test passed!\n");
+}
+
+void test_regression_68010_ext_fetch_and_loop_replay(void) {
+    M68kCpu cpu;
+    u8 memory[4096];
+
+    /* 1. Extension-word fetch faults: ADDI.L, CMPI.W (d16,PC), MOVEM.L, MOVE.W, RTD, Bcc.W */
+    for (int sw = 0; sw < 2; sw++) {
+        replay_reset_probes();
+        replay_setup_cpu(&cpu, memory, sizeof(memory));
+        m68k_write_16(&cpu, 0x100, 0x06A8); /* ADDI.L #$11223344, 4(A0) */
+        m68k_write_32(&cpu, 0x102, 0x11223344u);
+        m68k_write_16(&cpu, 0x106, 0x0004);
+        m68k_write_32(&cpu, 0x204, 0x00000001u);
+        cpu.a_regs[0].l = 0x200;
+        replay_fault_addr = 0x104; /* 2nd immediate word */
+        m68k_step(&cpu);
+        assert(cpu.pc == 0x400);
+        u32 sp = cpu.a_regs[7].l;
+        replay_fault_addr = 0xFFFFFFFFu;
+        if (sw) {
+            m68k_write_16(&cpu, sp + 24, 0x3344); /* IIB */
+            m68k_write_16(&cpu, sp + 8, m68k_read_16(&cpu, sp + 8) | 0x8000);
+        }
+        m68k_step(&cpu);
+        assert(cpu.pc == 0x108 && m68k_read_32(&cpu, 0x204) == 0x11223345u);
+    }
+
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0x0C7A); /* CMPI.W #$1234, (d16,PC) */
+    m68k_write_16(&cpu, 0x102, 0x1234);
+    m68k_write_16(&cpu, 0x104, 0x0010);
+    m68k_write_16(&cpu, 0x114, 0x1234);
+    replay_fault_addr = 0x104;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x106 && (cpu.sr & M68K_SR_Z) != 0);
+
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0x4CE8); /* MOVEM.L 4(A0), D0-D1 */
+    m68k_write_16(&cpu, 0x102, 0x0003);
+    m68k_write_16(&cpu, 0x104, 0x0004);
+    m68k_write_32(&cpu, 0x204, 0xAAAAAAAAu);
+    m68k_write_32(&cpu, 0x208, 0xBBBBBBBBu);
+    cpu.a_regs[0].l = 0x200;
+    replay_fault_addr = 0x104;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x106 && cpu.d_regs[0].l == 0xAAAAAAAAu && cpu.d_regs[1].l == 0xBBBBBBBBu);
+
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0x3358); /* MOVE.W (A0)+, 4(A1) */
+    m68k_write_16(&cpu, 0x102, 0x0004);
+    m68k_write_16(&cpu, 0x200, 0xCAFE);
+    cpu.a_regs[0].l = 0x200;
+    cpu.a_regs[1].l = 0x220;
+    replay_fault_addr = 0x102;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400 && cpu.a_regs[0].l == 0x202);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x104 && cpu.a_regs[0].l == 0x202 && m68k_read_16(&cpu, 0x224) == 0xCAFE);
+
+    /* 2. Software-completed opcode fetch (RESTART_OPCODE + RR=1 + IIB at SP+24). */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0x4E71); /* Faulted opcode fetch replaced by MOVEQ #7, D0 */
+    replay_fault_addr = 0x100;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    u32 sp = cpu.a_regs[7].l;
+    m68k_write_16(&cpu, sp + 24, 0x7007); /* IIB = MOVEQ #7, D0 */
+    m68k_write_16(&cpu, sp + 8, m68k_read_16(&cpu, sp + 8) | 0x8000);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x102 && cpu.d_regs[0].l == 7 && cpu.a_regs[7].l == 0x800);
+
+    /* 3. Non-MOVE DBcc loop-mode faults (ADD.W (A0)+, D1 and CLR.L (A0)+). */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0xD258); /* ADD.W (A0)+, D1 */
+    m68k_write_16(&cpu, 0x102, 0x51C8); /* DBRA D0, $100 */
+    m68k_write_16(&cpu, 0x104, 0xFFFC);
+    m68k_write_16(&cpu, 0x200, 0x0001);
+    m68k_write_16(&cpu, 0x202, 0x0002);
+    cpu.a_regs[0].l = 0x200;
+    cpu.d_regs[0].l = 1;
+    cpu.d_regs[1].l = 0x00000010u;
+    m68k_step(&cpu); /* initial ADD.W */
+    m68k_step(&cpu); /* DBRA enters loop */
+    assert(cpu.loop_active && cpu.d_regs[1].l == 0x11);
+    /* Overwrite loop instructions in RAM to prove loop buffer is used on replay. */
+    m68k_write_16(&cpu, 0x100, 0x4E71);
+    m68k_write_16(&cpu, 0x102, 0x4E71);
+    replay_fault_addr = 0x202;
+    m68k_step(&cpu); /* looped ADD.W faults */
+    assert(cpu.pc == 0x400);
+    replay_fault_addr = 0xFFFFFFFFu;
+    m68k_step(&cpu); /* RTE replays looped ADD.W and lands at DBRA (0x102) */
+    assert(cpu.pc == 0x102 && cpu.loop_active && cpu.a_regs[0].l == 0x204 && cpu.d_regs[1].l == 0x13);
+    m68k_step(&cpu); /* DBRA exits loop */
+    assert(cpu.pc == 0x106 && !cpu.loop_active);
+
+    /* 4. Corrupted REPLAY frame validation (vector 14). */
+    replay_reset_probes();
+    replay_setup_cpu(&cpu, memory, sizeof(memory));
+    m68k_write_16(&cpu, 0x100, 0xD098); /* ADD.L (A0)+, D0 */
+    cpu.a_regs[0].l = 0x200;
+    replay_fault_addr = 0x202;
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x400);
+    sp = cpu.a_regs[7].l;
+    /* Corrupt meta marker bit 13 (0x2000 -> 0). */
+    m68k_write_16(&cpu, sp + 36, m68k_read_16(&cpu, sp + 36) & ~0x2000u);
+    m68k_step(&cpu);
+    assert(cpu.pc == 0x500 && cpu.exception_thrown == 14);
+
+    printf("Regression: 68010 extension fetch and loop replay test passed!\n");
+}

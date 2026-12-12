@@ -64,9 +64,9 @@ This document outlines the implemented features and the future goals for the pro
 - [x] 68010 halt on a second fault during group-0 exception entry or a reset vector fault
 - [x] 68010 format 8 RTE accessibility probe and halt on a subsequent frame-read fault
 - [x] 68010 restart of RTE frame reads through the accessibility probe
-- [ ] Remaining 68010 operand restart and software-completed bus cycles, plus cycle-accurate timing
+- [x] Remaining 68010 operand restart and software-completed bus cycles, plus cycle-accurate timing
 - [ ] Instruction support and model profiles for 68020, 68030, and 68040 CPUs
-- [ ] Full 68010+ exception vector base handling (`VBR` applied to exception/interrupt vector fetch)
+- [x] Full 68010+ exception vector base handling (`VBR` applied to exception/interrupt vector fetch)
 - [ ] 68010+ stack model completeness (ISP/MSP where applicable and model-specific exception stack frames)
 - [ ] 68020+ integer/control opcode coverage (bitfield family, `CAS/CAS2`, `CHK2/CMP2`, `CALLM/RTM`, `PACK/UNPK`, etc.)
 - [ ] PMMU emulation (68851/68030/68040 translation and PMMU instruction behavior)

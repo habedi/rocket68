@@ -602,16 +602,22 @@ void m68k_exec_movep(M68kCpu* cpu, u16 opcode) {
     u32 addr = cpu->a_regs[addr_reg].l + disp;
 
     switch (opmode) {
-        case 4:
+        case 4: {
+            u8 b0 = m68k_read_8(cpu, addr);
+            u8 b1 = m68k_read_8(cpu, addr + 2);
             cpu->d_regs[data_reg].l = (cpu->d_regs[data_reg].l & 0xFFFF0000) |
-                                      ((u32)m68k_read_8(cpu, addr) << 8) |
-                                      m68k_read_8(cpu, addr + 2);
+                                      ((u32)b0 << 8) | b1;
             break;
-        case 5:
+        }
+        case 5: {
+            u8 b0 = m68k_read_8(cpu, addr);
+            u8 b1 = m68k_read_8(cpu, addr + 2);
+            u8 b2 = m68k_read_8(cpu, addr + 4);
+            u8 b3 = m68k_read_8(cpu, addr + 6);
             cpu->d_regs[data_reg].l =
-                ((u32)m68k_read_8(cpu, addr) << 24) | ((u32)m68k_read_8(cpu, addr + 2) << 16) |
-                ((u32)m68k_read_8(cpu, addr + 4) << 8) | m68k_read_8(cpu, addr + 6);
+                ((u32)b0 << 24) | ((u32)b1 << 16) | ((u32)b2 << 8) | b3;
             break;
+        }
         case 6:
             m68k_write_8(cpu, addr, (cpu->d_regs[data_reg].l >> 8) & 0xFF);
             m68k_write_8(cpu, addr + 2, cpu->d_regs[data_reg].l & 0xFF);
