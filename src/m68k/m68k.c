@@ -247,9 +247,8 @@ static inline void abort_faulted_instruction(M68kCpu* cpu) {
 static void raise_access_fault(M68kCpu* cpu, int vector, u32 address, bool is_write,
                                bool is_program, M68kSize size, u32 value) {
     if (cpu->halted) return;
-    if (cpu->model == M68K_MODEL_68010 &&
-        (cpu->in_bus_error || cpu->in_address_error ||
-         (is_program && cpu->fault_handler_pending))) {
+    if (cpu->model == M68K_MODEL_68010 && (cpu->in_bus_error || cpu->in_address_error ||
+                                           (is_program && cpu->fault_handler_pending))) {
         cpu->halted = true;
         cpu->fault_handler_pending = false;
         cpu->exception_depth = 0;
@@ -277,8 +276,8 @@ void m68k_raise_bus_error(M68kCpu* cpu) {
     }
 }
 
-static inline bool finish_memory_callback(M68kCpu* cpu, u32 address, bool is_write,
-                                          bool is_program, M68kSize size, u32 value) {
+static inline bool finish_memory_callback(M68kCpu* cpu, u32 address, bool is_write, bool is_program,
+                                          M68kSize size, u32 value) {
     bool failed = cpu->memory_callback_state == MEMORY_CALLBACK_FAILED;
     cpu->memory_callback_state = MEMORY_CALLBACK_IDLE;
     if (failed) raise_access_fault(cpu, 2, address, is_write, is_program, size, value);
@@ -1034,7 +1033,8 @@ void m68k_exception(M68kCpu* cpu, int vector) {
     const u16 restart = cpu->fault_restart;
     const bool movem = (restart & M68K_FORMAT8_MOVEM) != 0;
     const bool rte = (restart & M68K_FORMAT8_RTE) != 0;
-    const u32 writeback = (rte || movem || (restart & M68K_FORMAT8_WRITEBACK)) ? cpu->fault_writeback : 0;
+    const u32 writeback =
+        (rte || movem || (restart & M68K_FORMAT8_WRITEBACK)) ? cpu->fault_writeback : 0;
     cpu->moves_access = false;
     cpu->fault_restart = 0;
     if (cpu->model == M68K_MODEL_68010) cpu->operand_program_space = false;
@@ -1079,21 +1079,20 @@ void m68k_exception(M68kCpu* cpu, int vector) {
         const bool opcode_fetch = cpu->fault_program_access && !cpu->fault_pc_valid &&
                                   address == cpu->ppc && address == cpu->pc;
         const bool use_replay = !opcode_fetch && restart == 0 &&
-                                trace_mode == M68K_BUS_TRACE_RECORD &&
-                                cpu->replay_cycle < 16 && cpu->replay_cache_count <= 6 &&
-                                replay_mod_count <= 2;
+                                trace_mode == M68K_BUS_TRACE_RECORD && cpu->replay_cycle < 16 &&
+                                cpu->replay_cache_count <= 6 && replay_mod_count <= 2;
 
         if (use_replay) {
-            const u16 internal = (u16)(M68K_FORMAT8_REPLAY |
-                                       (cpu->loop_active ? M68K_FORMAT8_LOOP : 0) |
-                                       (cpu->fault_program_access ? M68K_FORMAT8_REPLAY_IF : 0) |
-                                       (cpu->replay_aggregate ? M68K_FORMAT8_REPLAY_AGGREGATE : 0) |
-                                       ((u16)cpu->replay_cache_count << M68K_FORMAT8_REPLAY_CACHE_SHIFT) |
-                                       (cpu->replay_cycle & M68K_FORMAT8_REPLAY_CYCLE_MASK));
-            const u16 meta = (u16)(0x2000u |
-                                   (((u16)(cpu->replay_ccr & 0x1Fu)) << 8) |
-                                   (replay_mod_count >= 1 ? (0x0008u | replay_an0_reg) : 0u) |
-                                   (replay_mod_count == 2 ? (0x0080u | ((u16)replay_an1_reg << 4)) : 0u));
+            const u16 internal =
+                (u16)(M68K_FORMAT8_REPLAY | (cpu->loop_active ? M68K_FORMAT8_LOOP : 0) |
+                      (cpu->fault_program_access ? M68K_FORMAT8_REPLAY_IF : 0) |
+                      (cpu->replay_aggregate ? M68K_FORMAT8_REPLAY_AGGREGATE : 0) |
+                      ((u16)cpu->replay_cache_count << M68K_FORMAT8_REPLAY_CACHE_SHIFT) |
+                      (cpu->replay_cycle & M68K_FORMAT8_REPLAY_CYCLE_MASK));
+            const u16 meta =
+                (u16)(0x2000u | (((u16)(cpu->replay_ccr & 0x1Fu)) << 8) |
+                      (replay_mod_count >= 1 ? (0x0008u | replay_an0_reg) : 0u) |
+                      (replay_mod_count == 2 ? (0x0080u | ((u16)replay_an1_reg << 4)) : 0u));
             const u16 loop_dbcc = cpu->loop_active ? cpu->loop_dbcc : 0;
 
             for (int i = 5; i >= 0; i--) {
@@ -1111,17 +1110,20 @@ void m68k_exception(M68kCpu* cpu, int vector) {
             const bool move_long = (restart & M68K_FORMAT8_MOVE_LONG) != 0;
             const bool has_next = (restart & M68K_FORMAT8_MOVE_NEXT) != 0;
             const u32 next_address = (rte || has_next) ? cpu->fault_next_address : 0;
-            const u16 next_word = (rte || movem || has_next || (move_read && move_long)) ? cpu->fault_next_word : 0;
+            const u16 next_word =
+                (rte || movem || has_next || (move_read && move_long)) ? cpu->fault_next_word : 0;
             const u16 move_flags = (move_long && !move_read) ? cpu->fault_move_flags : 0;
             const bool tas = m68k_tas_restart(restart);
-            const u16 transfer_opcode = (move_read || movem || tas) ? cpu->fault_transfer_opcode : 0;
+            const u16 transfer_opcode =
+                (move_read || movem || tas) ? cpu->fault_transfer_opcode : 0;
             const u16 movem_mask = movem ? cpu->fault_movem_mask : 0;
             const bool save_loop = restart != 0 && cpu->loop_active;
             const u32 loop_pc = save_loop ? cpu->loop_pc : 0;
             const u16 loop_body = save_loop ? cpu->loop_body : 0;
             const u16 loop_dbcc = save_loop ? cpu->loop_dbcc : 0;
 
-            for (int offset = M68K_FORMAT8_MOVEM_MASK + 2; offset < M68K_FORMAT8_SIZE; offset += 2) {
+            for (int offset = M68K_FORMAT8_MOVEM_MASK + 2; offset < M68K_FORMAT8_SIZE;
+                 offset += 2) {
                 m68k_push_16(cpu, 0);
             }
             m68k_push_16(cpu, movem_mask);
@@ -1137,9 +1139,10 @@ void m68k_exception(M68kCpu* cpu, int vector) {
             m68k_push_16(cpu, (u16)writeback);
             m68k_push_16(cpu, (u16)(writeback >> 16));
             m68k_push_16(cpu, opcode_fetch ? M68K_FORMAT8_RESTART_OPCODE
-                                          : restart | (save_loop ? M68K_FORMAT8_LOOP : 0));
+                                           : restart | (save_loop ? M68K_FORMAT8_LOOP : 0));
         }
-        const u16 input_word = (!use_replay && m68k_tas_restart(restart)) ? cpu->fault_next_word : 0;
+        const u16 input_word =
+            (!use_replay && m68k_tas_restart(restart)) ? cpu->fault_next_word : 0;
         m68k_push_16(cpu, 0); /* Instruction input buffer. */
         cpu->a_regs[7].l -= 2;
         m68k_push_16(cpu, input_word);
@@ -1294,24 +1297,24 @@ static int loop_body_cycle_delta(u16 opcode) {
         case 3:
             return ((opcode >> 6) & 7) == 4 ? 2 : 4;
         case 4:
-            if ((opcode & 0xFF00) == 0x4200) return 4; /* CLR */
+            if ((opcode & 0xFF00) == 0x4200) return 4;                 /* CLR */
             if ((opcode & 0xFF00) == 0x4A00) return size == 2 ? 0 : 2; /* TST */
-            if ((opcode & 0xFFC0) == 0x4800) return 0; /* NBCD */
-            return 2; /* NEG, NEGX, NOT */
+            if ((opcode & 0xFFC0) == 0x4800) return 0;                 /* NBCD */
+            return 2;                                                  /* NEG, NEGX, NOT */
         case 8:
         case 12:
             if (opmode == 4 && mode == 1) return 0; /* SBCD, ABCD */
             return (opcode & 0x0100) ? 2 : -2;
         case 9:
         case 13:
-            if (opmode == 3 || opmode == 7) return opmode == 7 ? -2 : 0; /* SUBA, ADDA */
+            if (opmode == 3 || opmode == 7) return opmode == 7 ? -2 : 0;            /* SUBA, ADDA */
             if ((opcode & 0x0130) == 0x0100 && mode == 1) return size == 2 ? 4 : 2; /* SUBX, ADDX */
             return (opcode & 0x0100) ? 2 : -2;
         case 11:
-            if (opmode == 3 || opmode == 7) return 2; /* CMPA */
+            if (opmode == 3 || opmode == 7) return 2;                                /* CMPA */
             if (opmode >= 4 && opmode <= 6 && mode == 1) return opmode == 6 ? 2 : 4; /* CMPM */
-            if (opmode >= 4 && opmode <= 6) return 2; /* EOR */
-            return opmode == 2 ? 0 : 2; /* CMP */
+            if (opmode >= 4 && opmode <= 6) return 2;                                /* EOR */
+            return opmode == 2 ? 0 : 2;                                              /* CMP */
         case 14:
             return 0;
         default:
@@ -2274,9 +2277,8 @@ size_t m68k_serialize(const M68kCpu* cpu, u8* buffer, size_t capacity) {
     /* Header 8, register blocks 2 + 32 each, and the scalar fields. */
     const bool save_loop = cpu->loop_active || cpu->loop_prefetched;
     const bool save_fault_state = cpu->halted || cpu->fault_handler_pending;
-    const size_t need =
-        8 + (2 + 32) * 2 + (2 + 4) * 6 + (2 + 2) + (2 + 4) + (2 + 6) + (2 + 8) + (2 + 4) +
-        (save_loop ? 2 + 10 : 0) + (save_fault_state ? 2 + 2 : 0);
+    const size_t need = 8 + (2 + 32) * 2 + (2 + 4) * 6 + (2 + 2) + (2 + 4) + (2 + 6) + (2 + 8) +
+                        (2 + 4) + (save_loop ? 2 + 10 : 0) + (save_fault_state ? 2 + 2 : 0);
 
     if (buffer == NULL) return need;
     if (capacity < need) return 0;

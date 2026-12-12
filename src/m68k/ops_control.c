@@ -122,8 +122,8 @@ static bool can_loop(u16 opcode) {
                 default:
                     return false;
             }
-        case 8: /* OR, SBCD */
-        case 9: /* SUB, SUBA, SUBX */
+        case 8:  /* OR, SBCD */
+        case 9:  /* SUB, SUBA, SUBX */
         case 11: /* CMP, CMPA, EOR, CMPM */
         case 12: /* AND, ABCD */
         case 13: /* ADD, ADDA, ADDX */
@@ -142,7 +142,7 @@ static bool can_loop(u16 opcode) {
 
 static int loop_exit_delay(u16 body) {
     if ((body & 0xFF00) == 0x4200 && ((body >> 6) & 3) != 3) return 4; /* CLR */
-    if ((body & 0xFFC0) == 0x4A80) return 0; /* TST.L */
+    if ((body & 0xFFC0) == 0x4A80) return 0;                           /* TST.L */
     if ((body & 0xF000) == 0x2000 && (((body >> 3) & 7) >= 2 || ((body >> 6) & 7) == 4)) return 0;
     return 2;
 }
@@ -206,7 +206,8 @@ void m68k_exec_dbcc(M68kCpu* cpu, u16 opcode) {
     } else {
         cpu->d_regs[reg].l = (cpu->d_regs[reg].l & 0xFFFF0000) | val;
         cpu->loop_active = false;
-        cpu->cycles_remaining -= is_68010 ? (looping ? 8 + loop_exit_delay(cpu->loop_body) : 16) : 14;
+        cpu->cycles_remaining -=
+            is_68010 ? (looping ? 8 + loop_exit_delay(cpu->loop_body) : 16) : 14;
     }
 }
 
@@ -283,9 +284,7 @@ static u32 rte_read_long(M68kCpu* cpu, u32 address) {
     return (high << 16) | m68k_read_16(cpu, address + 2);
 }
 
-enum {
-    RTE_SR, RTE_PC_HIGH, RTE_PC_LOW, RTE_FORMAT, RTE_INTERNAL, RTE_PROBE
-};
+enum { RTE_SR, RTE_PC_HIGH, RTE_PC_LOW, RTE_FORMAT, RTE_INTERNAL, RTE_PROBE };
 
 static void rte_read_header(M68kCpu* cpu, u32 sp, u16 header[RTE_PROBE + 1], u16 retry,
                             u32 fault_address, bool completed, u16 supplied_word) {
@@ -297,8 +296,9 @@ static void rte_read_header(M68kCpu* cpu, u32 sp, u16 header[RTE_PROBE + 1], u16
 
         bool retry_cycle = retry && stage == first;
         u32 address = retry_cycle ? fault_address : sp + offsets[stage];
-        bool aggregate = stage == RTE_PC_HIGH &&
-                         (retry_cycle ? (retry & M68K_FORMAT8_RTE_AGGREGATE) != 0 : cpu->read32_cb != NULL);
+        bool aggregate =
+            stage == RTE_PC_HIGH &&
+            (retry_cycle ? (retry & M68K_FORMAT8_RTE_AGGREGATE) != 0 : cpu->read32_cb != NULL);
         if (retry_cycle && completed) {
             header[stage] = supplied_word;
             continue;
@@ -308,7 +308,8 @@ static void rte_read_header(M68kCpu* cpu, u32 sp, u16 header[RTE_PROBE + 1], u16
         cpu->fault_writeback = ((u32)header[RTE_SR] << 16) | header[RTE_FORMAT];
         cpu->fault_next_address = ((u32)header[RTE_PC_HIGH] << 16) | header[RTE_PC_LOW];
         cpu->fault_next_word = header[RTE_INTERNAL];
-        cpu->fault_restart = (u16)(M68K_FORMAT8_RTE | stage | (aggregate ? M68K_FORMAT8_RTE_AGGREGATE : 0));
+        cpu->fault_restart =
+            (u16)(M68K_FORMAT8_RTE | stage | (aggregate ? M68K_FORMAT8_RTE_AGGREGATE : 0));
         if (aggregate) {
             u32 pc = m68k_read_32(cpu, address);
             header[RTE_PC_HIGH] = (u16)(pc >> 16);
@@ -415,15 +416,15 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
                 bool has_an1 = (replay_meta & 0x0080u) != 0;
                 unsigned an0_reg = replay_meta & 7u;
                 unsigned an1_reg = (replay_meta >> 4) & 7u;
-                bool valid_replay = cache_count <= 6 &&
-                                    ((restart & M68K_FORMAT8_REPLAY_CYCLE_MASK) != 0 || cache_count == 0) &&
-                                    (replay_meta & 0xE000u) == 0x2000u &&
-                                    !(has_an1 && (!has_an0 || an0_reg == an1_reg)) &&
-                                    !(replay_agg && (ssw & M68K_FORMAT8_SSW_RR)) &&
-                                    (!replay_if || (ssw & 0x2080u) == 0x2080u) &&
-                                    (replay_ppc & 1u) == 0 &&
-                                    (!saved_loop || ((replay_loop_dbcc & 0xF0F8u) == 0x50C8u &&
-                                                     can_loop(replay_opcode)));
+                bool valid_replay =
+                    cache_count <= 6 &&
+                    ((restart & M68K_FORMAT8_REPLAY_CYCLE_MASK) != 0 || cache_count == 0) &&
+                    (replay_meta & 0xE000u) == 0x2000u &&
+                    !(has_an1 && (!has_an0 || an0_reg == an1_reg)) &&
+                    !(replay_agg && (ssw & M68K_FORMAT8_SSW_RR)) &&
+                    (!replay_if || (ssw & 0x2080u) == 0x2080u) && (replay_ppc & 1u) == 0 &&
+                    (!saved_loop ||
+                     ((replay_loop_dbcc & 0xF0F8u) == 0x50C8u && can_loop(replay_opcode)));
                 if (!valid_replay) goto format_error;
                 frame_size = M68K_FORMAT8_SIZE;
             } else {
@@ -451,9 +452,10 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
                     unsigned size_bits = transfer_opcode >> 12;
                     unsigned dest_mode = (transfer_opcode >> 6) & 7;
                     unsigned dest_reg = (transfer_opcode >> 9) & 7;
-                    move_read = source >= 0x10 && source <= 0x3B && size_bits >= 1 && size_bits <= 3 &&
-                                (size_bits == 2) == ((restart & M68K_FORMAT8_MOVE_LONG) != 0) &&
-                                (dest_mode != 7 || dest_reg <= 1) && (dest_mode != 1 || size_bits != 1);
+                    move_read =
+                        source >= 0x10 && source <= 0x3B && size_bits >= 1 && size_bits <= 3 &&
+                        (size_bits == 2) == ((restart & M68K_FORMAT8_MOVE_LONG) != 0) &&
+                        (dest_mode != 7 || dest_reg <= 1) && (dest_mode != 1 || size_bits != 1);
                 }
                 if (movem) {
                     movem_mask = words[M68K_FORMAT8_MOVEM_MASK / 2];
@@ -468,8 +470,7 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
                           (ssw & cycle) == cycle;
                 }
                 opcode_sw_complete = !saved_loop && restart == M68K_FORMAT8_RESTART_OPCODE &&
-                                     (ssw & M68K_FORMAT8_SSW_RR) != 0 &&
-                                     (ssw & 0x2080u) == 0x2080u;
+                                     (ssw & M68K_FORMAT8_SSW_RR) != 0 && (ssw & 0x2080u) == 0x2080u;
                 if (move_read || move_write || movem || tas || rte || opcode_sw_complete ||
                     (!saved_loop && restart == M68K_FORMAT8_RESTART_OPCODE &&
                      !(ssw & M68K_FORMAT8_SSW_RR))) {
@@ -491,8 +492,7 @@ void m68k_exec_rte(M68kCpu* cpu, u16 opcode) {
         }
         bool invalid_loop = saved_loop && !is_replay &&
                             ((loop_pc & 1) || (loop_dbcc & 0xF0F8) != 0x50C8 ||
-                             loop_body < 0x1000 || loop_body >= 0x4000 ||
-                             !can_loop(loop_body) ||
+                             loop_body < 0x1000 || loop_body >= 0x4000 || !can_loop(loop_body) ||
                              (move_read && loop_body != transfer_opcode));
         if ((fmt != 0 && frame_size == 8) || invalid_loop) goto format_error;
         cpu->a_regs[7].l = sp + frame_size;

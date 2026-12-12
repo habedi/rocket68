@@ -1628,7 +1628,7 @@ void test_regression_target_bus_error_on_control_flow(void) {
     m68k_init(&cpu, memory, sizeof(memory));
     m68k_write_32(&cpu, 0x00, 0x8000);
     m68k_write_32(&cpu, 0x04, 0x0100);
-    m68k_write_32(&cpu, 2 * 4, 0x0400); /* bus error handler */
+    m68k_write_32(&cpu, 2 * 4, 0x0400);  /* bus error handler */
     m68k_write_16(&cpu, 0x0100, 0x2078); /* MOVE.L ($0108).W, A0 */
     m68k_write_16(&cpu, 0x0102, 0x0108);
     m68k_write_16(&cpu, 0x0104, 0x4ED0); /* JMP (A0) */
@@ -1672,12 +1672,12 @@ void test_regression_group0_fault_suppresses_trace(void) {
 
     m68k_write_32(&cpu, 0x00, 0x8000);
     m68k_write_32(&cpu, 0x04, 0x0100);
-    m68k_write_32(&cpu, 3 * 4, 0x0400); /* address error handler */
-    m68k_write_32(&cpu, 9 * 4, 0x0500); /* trace handler */
+    m68k_write_32(&cpu, 3 * 4, 0x0400);  /* address error handler */
+    m68k_write_32(&cpu, 9 * 4, 0x0500);  /* trace handler */
     m68k_write_16(&cpu, 0x0100, 0x4ED0); /* JMP (A0) */
     m68k_reset(&cpu);
 
-    cpu.sr |= 0x8000; /* enable trace */
+    cpu.sr |= 0x8000;         /* enable trace */
     cpu.a_regs[0].l = 0x0201; /* odd target */
     m68k_step(&cpu);
 
@@ -1844,8 +1844,8 @@ static u32 regression_68010_rte_read_long(M68kCpu* cpu, u32 address) {
 void test_regression_68010_rte_frame_reads(void) {
     const u8 fault_offsets[] = {0xFF, 2, 26, 56, 8, 12, 54, 56, 56, 0, 4, 6, 2};
     const u8 expected_reads[] = {
-        0, 2, 4, 6, 26, 56, 8, 10, 12, 16, 20, 24,
-        28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54,
+        0,  2,  4,  6,  26, 56, 8,  10, 12, 16, 20, 24, 28,
+        30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54,
     };
     const u8 expected_count[] = {26, 2, 5, 6, 7, 9, 26, 5, 4, 1, 3, 4, 2};
     for (unsigned i = 0; i < sizeof(fault_offsets); i++) {
@@ -2569,8 +2569,9 @@ void test_regression_68010_tas_restart(void) {
         memory[0x652] = 0;
         m68k_step(&cpu);
         assert(cpu.pc == 0x102 && cpu.a_regs[7].l == 0x202 && cpu.ssp == 0x800);
-        assert(cpu.sr == (M68K_SR_X | (fault_on_write ? M68K_SR_N :
-                                     software_complete ? 0 : M68K_SR_Z)));
+        assert(cpu.sr == (M68K_SR_X | (fault_on_write      ? M68K_SR_N
+                                       : software_complete ? 0
+                                                           : M68K_SR_Z)));
         const u8 expected_bytes[] = {0x81, 0x80, 0x82, 0x00};
         assert(memory[0x200] == expected_bytes[scenario]);
         assert(memory[0x650] == (fault_on_write ? 3 : software_complete ? 1 : 2));
@@ -2695,8 +2696,7 @@ static u16 double_fault_read(M68kCpu* cpu, u32 address) {
 
 static u32 double_fault_vector(M68kCpu* cpu, u32 address) {
     cpu->memory[0x302]++;
-    if ((address == 8 && cpu->memory[0x301] == 1) ||
-        (address == 0 && cpu->memory[0x301] == 3)) {
+    if ((address == 8 && cpu->memory[0x301] == 1) || (address == 0 && cpu->memory[0x301] == 3)) {
         m68k_raise_bus_error(cpu);
         return 0;
     }
@@ -2961,7 +2961,7 @@ void test_regression_68010_timing_and_loop_mode(void) {
     assert(step_cycles(&cpu) == 42); /* MULS neg */
     cpu.d_regs[0].l = 0x00050000;
     cpu.d_regs[1].l = 0x0001;
-    assert(step_cycles(&cpu) == 8);  /* DIVU ovf */
+    assert(step_cycles(&cpu) == 8); /* DIVU ovf */
     cpu.d_regs[0].l = 0xFFFFFFF0;
     cpu.d_regs[1].l = 0xFFFD;
     assert(step_cycles(&cpu) == 120); /* DIVS neg */
@@ -2977,9 +2977,10 @@ void test_regression_68010_timing_and_loop_mode(void) {
     assert(step_cycles(&cpu) == 14);  /* BCLR D1,(A0) */
     cpu.d_regs[0].l = 5;
     cpu.d_regs[1].l = 10;
-    assert(step_cycles(&cpu) == 8);   /* CHK pass */
+    assert(step_cycles(&cpu) == 8); /* CHK pass */
 
-    /* DBcc loop mode: MOVE.L (A0)+,(A1)+ (body 12, loop exit 8) and CLR.W (A0)+ (body 8, exit 12). */
+    /* DBcc loop mode: MOVE.L (A0)+,(A1)+ (body 12, loop exit 8) and CLR.W (A0)+ (body 8, exit 12).
+     */
     m68k_write_16(&cpu, 0x200, 0x22D8); /* MOVE.L (A0)+,(A1)+ */
     m68k_write_16(&cpu, 0x202, 0x51C8); /* DBRA D0,$200 */
     m68k_write_16(&cpu, 0x204, 0xFFFC);
@@ -3500,7 +3501,8 @@ void test_regression_68010_ext_fetch_and_loop_replay(void) {
     assert(cpu.pc == 0x400);
     replay_fault_addr = 0xFFFFFFFFu;
     m68k_step(&cpu); /* RTE replays looped ADD.W and lands at DBRA (0x102) */
-    assert(cpu.pc == 0x102 && cpu.loop_active && cpu.a_regs[0].l == 0x204 && cpu.d_regs[1].l == 0x13);
+    assert(cpu.pc == 0x102 && cpu.loop_active && cpu.a_regs[0].l == 0x204 &&
+           cpu.d_regs[1].l == 0x13);
     m68k_step(&cpu); /* DBRA exits loop */
     assert(cpu.pc == 0x106 && !cpu.loop_active);
 
