@@ -301,6 +301,45 @@ void test_load_srec_checksum(void) {
     printf("S-Record checksum test passed!\n");
 }
 
+void test_load_srec_max_length(void) {
+    M68kCpu cpu;
+    u8 memory[65536];
+    memset(memory, 0, sizeof(memory));
+    m68k_init(&cpu, memory, sizeof(memory));
+
+    const char* filename = "test_max_length.srec";
+    FILE* f = fopen(filename, "wb");
+    assert(f != NULL);
+    /* The count field is one byte, so a record holds at most 255 bytes after
+     * it: 514 characters plus the line ending. */
+    for (unsigned int count = 253; count <= 255; count++) {
+        unsigned int addr = 0x1000 + (count - 253) * 0x100;
+        unsigned int sum = count + (addr >> 8) + (addr & 0xFF);
+        fprintf(f, "S1%02X%04X", count, addr);
+        for (unsigned int i = 0; i < count - 3; i++) {
+            unsigned int val = (i + 1) & 0xFF;
+            sum += val;
+            fprintf(f, "%02X", val);
+        }
+        fprintf(f, "%02X\r\n", 0xFF - (sum & 0xFF));
+    }
+    fclose(f);
+
+    bool success = m68k_load_srec(&cpu, filename);
+    remove(filename);
+
+    assert(success);
+    for (unsigned int count = 253; count <= 255; count++) {
+        unsigned int addr = 0x1000 + (count - 253) * 0x100;
+        for (unsigned int i = 0; i < count - 3; i++) {
+            assert(memory[addr + i] == ((i + 1) & 0xFF));
+        }
+        assert(memory[addr + count - 3] == 0x00);
+    }
+
+    printf("S-Record maximum-length test passed!\n");
+}
+
 void test_load_ihex(void) {
     M68kCpu cpu;
     u8 memory[65536];
@@ -547,6 +586,7 @@ void run_loader_tests(void) {
     test_load_bin_large_file();
     test_load_srec_robustness();
     test_load_srec_checksum();
+    test_load_srec_max_length();
     test_load_ihex();
     test_disasm();
     test_disasm_full();

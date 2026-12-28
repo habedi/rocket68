@@ -44,7 +44,8 @@ bool m68k_load_srec(M68kCpu* cpu, const char* filename) {
         return false;
     }
 
-    char line[512];
+    /* The longest record is 514 characters: type, count, and 255 bytes in hex. */
+    char line[600];
     int line_num = 0;
 
     while (fgets(line, sizeof(line), f)) {
